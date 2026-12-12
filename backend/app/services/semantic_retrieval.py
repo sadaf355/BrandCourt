@@ -37,12 +37,39 @@ class OllamaEmbeddingProvider:
         return await ollama_embeddings(texts, self.base_url, self.model)
 
 
+class OpenAICompatibleEmbeddingProvider:
+    """Hosted multilingual embeddings through any OpenAI-compatible /embeddings endpoint.
+
+    Callers must mask inputs before invoking, exactly as for the Ollama provider.
+    """
+
+    name = "openai"
+
+    def __init__(self, base_url: str, api_key: str, model: str, transport=None):
+        self.base_url = base_url
+        self.api_key = api_key
+        self.model = model
+        self._transport = transport  # lets tests inject httpx.MockTransport
+
+    async def embed(self, texts: list[str]) -> dict:
+        return await openai_compatible_embeddings(
+            texts, self.base_url, self.api_key, self.model, transport=self._transport
+        )
+
+
 def embedding_provider_for(
     model_mode: str,
     base_url: str,
     model: str,
+    *,
+    provider: str = "ollama",
+    api_base_url: str | None = None,
+    api_key: str | None = None,
+    api_model: str | None = None,
 ) -> EmbeddingProvider:
     if model_mode.lower() == "ollama":
+        if provider == "openai" and api_base_url and api_key:
+            return OpenAICompatibleEmbeddingProvider(api_base_url, api_key, api_model or model)
         return OllamaEmbeddingProvider(base_url, model)
     return HashingEmbeddingProvider()
 
@@ -60,6 +87,9 @@ def embedding(text: str, dimensions: int=96) -> list[float]:
     return [x/norm for x in vector]
 
 def cosine(a: list[float], b: list[float]) -> float:
+    if len(a) != len(b):
+        # Vectors from different embedding models are not comparable; never score them.
+        return 0.0
     return sum(x*y for x,y in zip(a,b)) / ((math.sqrt(sum(x*x for x in a))*math.sqrt(sum(y*y for y in b))) or 1.0)
 
 def hybrid_similarity(a: str,b: str) -> float:
@@ -113,3 +143,35 @@ async def ollama_embeddings(texts: list[str], base_url: str, model: str) -> dict
         return {'status':'completed','model':model,'embeddings':normalized}
     except Exception as exc:
         return {'status':'needs_human_review','model':model,'reason':f'Local embedding model unavailable or invalid response ({type(exc).__name__}).'}
+
+
+async def openai_compatible_embeddings(
+    texts: list[str], base_url: str, api_key: str, model: str, transport=None
+) -> dict:
+    """Request embeddings from an OpenAI-compatible endpoint. Returns a structured failure, never raises."""
+    if not texts:
+        return {'status': 'completed', 'model': model, 'embeddings': []}
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=30.0, transport=transport) as client:
+            response = await client.post(
+                base_url.rstrip('/') + '/embeddings',
+                headers={'Authorization': f'Bearer {api_key}'},
+                json={'model': model, 'input': texts},
+            )
+            response.raise_for_status()
+            payload = response.json()
+        rows = payload.get('data')
+        if not isinstance(rows, list) or len(rows) != len(texts):
+            return {'status': 'needs_human_review', 'model': model, 'reason': 'Embedding service returned missing or mismatched vectors.'}
+        ordered = sorted(rows, key=lambda row: row.get('index', 0))
+        normalized = []
+        for row in ordered:
+            values = [float(x) for x in row.get('embedding', [])]
+            if not values:
+                return {'status': 'needs_human_review', 'model': model, 'reason': 'Embedding service returned an empty vector.'}
+            norm = math.sqrt(sum(x * x for x in values)) or 1.0
+            normalized.append([x / norm for x in values])
+        return {'status': 'completed', 'model': model, 'embeddings': normalized}
+    except Exception as exc:
+        return {'status': 'needs_human_review', 'model': model, 'reason': f'Embedding service unavailable or invalid response ({type(exc).__name__}).'}

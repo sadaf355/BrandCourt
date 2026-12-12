@@ -105,6 +105,10 @@ def score(gold: list[dict], predictions: list[dict]) -> dict[str, Any]:
     valid_source_errors = sum(
         int(row.get("valid_source_error_findings", 0)) for row in predictions
     )
+    grounded_source_errors = sum(
+        int(row.get("grounded_source_error_findings", row.get("valid_source_error_findings", 0)))
+        for row in predictions
+    )
     times = [
         float(row["elapsed_ms"])
         for row in predictions
@@ -130,6 +134,10 @@ def score(gold: list[dict], predictions: list[dict]) -> dict[str, Any]:
         "valid_source_error_findings": valid_source_errors,
         "share_error_findings_with_valid_source": round(
             valid_source_errors / error_findings, 4
+        ) if error_findings else None,
+        "grounded_source_error_findings": grounded_source_errors,
+        "share_error_findings_grounded": round(
+            grounded_source_errors / error_findings, 4
         ) if error_findings else None,
         "needs_human_review_count": sum(
             int(row.get("needs_human_review_count", 0)) for row in predictions

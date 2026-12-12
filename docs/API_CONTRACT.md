@@ -139,3 +139,24 @@ This contract describes the routes currently registered by the FastAPI applicati
 - A finding verdict is `supported`, `contradicted`, `outdated`, `unsupported`, or `needs_human_review`. Severity values are `critical`, `major`, or `advisory`; legacy model writes of `warning`, `blocker`, or `info` normalize to `major`, `critical`, and `advisory` respectively. The schema migration changes persisted `warning` values to `major`.
 
 Refresh tokens are opaque, stored only as hashes, expire according to `REFRESH_TOKEN_DAYS`, and rotate on refresh. Logout revokes the submitted refresh token. Content analysis is queued durably in the database and processed by the worker process; queued jobs survive API restarts.
+
+## Team, integrations and data (phase 3)
+
+See [INTEGRATIONS.md](INTEGRATIONS.md) for the full request and response examples.
+
+| Route | Auth | Notes |
+|---|---|---|
+| `POST /api/team/invitations` | admin | `{email, role}`. Returns `invite_url` only when email is not sent (console provider) |
+| `GET /api/team/invitations` | admin | Status is pending, accepted, revoked or expired |
+| `DELETE /api/team/invitations/{id}` | admin | Revokes a pending invitation |
+| `GET /api/auth/invitation?token=` | public | `{email, role, workspace_name}` or 404 |
+| `POST /api/auth/accept-invite` | public | `{token, full_name, password}`. Signs the new member in |
+| `POST /api/auth/forgot-password` | public | Always 202 with the same body |
+| `POST /api/auth/reset-password` | public | `{token, new_password}`. Revokes all refresh tokens |
+| `POST /api/users/{id}/deactivate`, `/reactivate` | admin | 400 for yourself, 409 for the last active admin |
+| `POST /api/comments/{id}/resolve`, `/reopen` | any member | Workspace-scoped |
+| `POST /api/content/from-document` | creator, manager, admin | Multipart `file`, `channel`, optional `title`, `campaign` |
+| `GET /api/workspace/export` | admin | JSON, no password hashes or tokens |
+| `POST/GET /api/api-keys`, `DELETE /api/api-keys/{id}` | admin | Full key returned once |
+| `POST /api/v1/check`, `GET /api/v1/check/{id}` | API key | `can_publish` is true only after human approval |
+| `GET/POST /api/webhooks`, `DELETE /api/webhooks/{id}`, `GET /api/webhooks/{id}/deliveries`, `POST /api/webhooks/{id}/test` | admin | Signed events |

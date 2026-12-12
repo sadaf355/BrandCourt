@@ -1,0 +1,120 @@
+# Staging blueprint: deploys the "staging" branch against its own database and bucket.
+# Paid, always-on layout: API and review worker are separate services that share the same
+# Postgres queue. Check Render pricing before syncing: web "starter" and background workers are paid.
+# Use render.free.yaml if you only want the free single-service layout.
+services:
+  - type: web
+    name: brandcourt-api-staging
+    runtime: docker
+    rootDir: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    branch: staging
+    plan: starter
+    healthCheckPath: /api/health
+    # Migrations run once per deploy, before the new version starts taking traffic.
+    preDeployCommand: alembic upgrade head
+    envVars:
+      - key: SERVICE_ROLE
+        value: api
+      - key: PORT
+        value: "8000"
+      - key: APP_ENV
+        value: production
+      - key: RUN_MIGRATIONS_ON_START
+        value: "false"
+      - key: DATABASE_URL
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: https://brandcourt-staging.vercel.app
+      - key: STORAGE_BACKEND
+        value: s3
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: JOB_WORKER_ENABLED
+        value: "false"
+      - key: MODEL_MODE
+        value: deterministic
+      - key: DEMO_LOGIN_ENABLED
+        value: "true"
+      - key: DEMO_RESET_ON_START
+        value: "false"
+      - key: LOGIN_MAX_FAILURES
+        value: "10"
+      # Refresh token lives in an HttpOnly cookie. SameSite=None is needed while the web app and
+      # the API are on different sites (vercel.app and onrender.com). See docs/DEPLOYMENT.md.
+      - key: REFRESH_COOKIE_SAMESITE
+        value: none
+      - key: EXPOSE_REFRESH_TOKEN_IN_BODY
+        value: "false"
+      - key: LOG_FORMAT
+        value: json
+      - key: IP_WRITE_LIMIT_PER_MINUTE
+        value: "120"
+      - key: IP_AUTH_LIMIT_PER_MINUTE
+        value: "30"
+      - key: APP_PUBLIC_URL
+        sync: false
+      - key: EMAIL_PROVIDER
+        value: console
+      - key: EMAIL_FROM
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: SENTRY_DSN
+        sync: false
+  - type: worker
+    name: brandcourt-api-staging-worker
+    runtime: docker
+    rootDir: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    branch: staging
+    plan: starter
+    envVars:
+      - key: SERVICE_ROLE
+        value: worker
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: https://brandcourt-staging.vercel.app
+      - key: STORAGE_BACKEND
+        value: s3
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: MODEL_MODE
+        value: deterministic
+      - key: LOG_FORMAT
+        value: json
+      - key: APP_PUBLIC_URL
+        sync: false
+      - key: EMAIL_PROVIDER
+        value: console
+      - key: EMAIL_FROM
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: SENTRY_DSN
+        sync: false

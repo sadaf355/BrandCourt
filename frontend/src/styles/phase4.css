@@ -1,0 +1,263 @@
+/* Phase 4 layer: shared design tokens and the components added in phases 3 and 4.
+   It loads after styles.css and builds on its existing variables (--accent, --surface, --border ...). */
+
+:root {
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  /* Elevation */
+  --elev-1: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --elev-2: 0 8px 24px rgba(15, 23, 42, 0.08);
+  /* Focus ring used everywhere */
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+}
+
+:root[data-theme='dark'],
+:root.dark {
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --elev-2: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+/* ---- Accessibility and motion ------------------------------------------------ */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+:where(a, button, input, select, textarea, [role='button'], [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---- Skeleton loaders -------------------------------------------------------- */
+.skeleton {
+  display: block;
+  border-radius: var(--radius-nested, 8px);
+  background: linear-gradient(90deg, var(--surface-muted) 25%, var(--border) 37%, var(--surface-muted) 63%);
+  background-size: 400% 100%;
+  animation: skeleton-shimmer 1.4s ease infinite;
+}
+.skeleton--block { height: 96px; }
+.skeleton--line { height: 14px; margin: var(--space-2) 0; }
+@keyframes skeleton-shimmer {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0 50%; }
+}
+
+/* ---- Public auth pages (accept invite, reset password) ---------------------- */
+.auth-card-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5) var(--space-4);
+  background: var(--page);
+}
+.auth-card {
+  width: min(440px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card, 12px);
+  box-shadow: var(--elev-2);
+  padding: var(--space-6);
+  display: grid;
+  gap: var(--space-3);
+}
+.auth-card h1 { font-family: var(--font-heading); font-size: 1.4rem; margin: 0; color: var(--text); }
+.auth-card__brand { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text); text-decoration: none; }
+.auth-card__form { display: grid; gap: var(--space-3); }
+.auth-card__foot { font-size: 0.85rem; color: var(--text-muted); margin: 0; }
+.auth-card__notice {
+  background: var(--severity-success-bg);
+  color: var(--severity-success-text);
+  border: 1px solid var(--severity-success-border);
+  border-radius: var(--radius-nested, 8px);
+  padding: var(--space-3);
+  font-size: 0.9rem;
+}
+.auth-forgot, .auth-legal { margin: var(--space-2) 0 0; font-size: 0.8rem; color: var(--text-muted); }
+.auth-forgot a, .auth-legal a { color: var(--accent-ink); }
+
+/* ---- Legal pages ------------------------------------------------------------- */
+.legal-page { max-width: 720px; margin: 0 auto; padding: var(--space-6) var(--space-4); color: var(--text-soft); line-height: 1.65; }
+.legal-page h1 { font-family: var(--font-heading); color: var(--text); }
+.legal-page h2 { font-size: 1.05rem; color: var(--text); margin-top: var(--space-5); }
+.legal-page__back { color: var(--accent-ink); text-decoration: none; font-size: 0.9rem; }
+.legal-page__notice {
+  background: var(--severity-major-bg);
+  color: var(--severity-major-text);
+  border: 1px solid var(--severity-major-border);
+  border-radius: var(--radius-nested, 8px);
+  padding: var(--space-3);
+  font-size: 0.85rem;
+}
+
+/* ---- Team and API pages ------------------------------------------------------ */
+.team-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card, 12px);
+  box-shadow: var(--elev-1);
+  padding: var(--space-5);
+  margin-bottom: var(--space-5);
+  display: grid;
+  gap: var(--space-3);
+}
+.team-card__title { display: flex; align-items: center; gap: var(--space-2); font-size: 1rem; margin: 0; color: var(--text); }
+.invite-form { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: end; }
+.invite-form .field-label { flex: 1 1 220px; }
+.invite-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.invite-list li {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-muted);
+  border-radius: var(--radius-nested, 8px);
+  font-size: 0.85rem;
+  color: var(--text-soft);
+}
+.invite-list__stack { display: grid !important; }
+.invite-list__row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); align-items: center; }
+.invite-list__actions { display: inline-flex; gap: var(--space-2); }
+.member-action {
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  font-size: 0.78rem; font-weight: 600;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-soft);
+  cursor: pointer;
+  transition: background var(--motion-fast), border-color var(--motion-fast);
+}
+.member-action:hover:not(:disabled) { background: var(--nav-hover-bg); border-color: var(--accent); }
+.member-action:disabled { opacity: 0.5; cursor: not-allowed; }
+.secret-box {
+  display: grid; gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--severity-major-bg);
+  border: 1px solid var(--severity-major-border);
+  color: var(--severity-major-text);
+  border-radius: var(--radius-nested, 8px);
+}
+.secret-box code { word-break: break-all; user-select: all; font-size: 0.85rem; }
+.event-picker { display: flex; flex-wrap: wrap; gap: var(--space-3); border: 0; padding: 0; margin: 0; flex: 1 1 100%; }
+.event-picker legend { font-size: 0.8rem; font-weight: 600; margin-bottom: var(--space-1); color: var(--text-muted); }
+.event-picker label { font-size: 0.85rem; display: inline-flex; gap: var(--space-1); align-items: center; }
+.delivery-log { list-style: disc; margin: var(--space-2) 0 0 var(--space-4); padding: 0; font-size: 0.8rem; color: var(--text-muted); }
+
+/* ---- Onboarding checklist ---------------------------------------------------- */
+.onboarding {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-card, 12px);
+  box-shadow: var(--elev-1);
+  padding: var(--space-5);
+  margin-bottom: var(--space-5);
+  display: grid;
+  gap: var(--space-3);
+}
+.onboarding__head { display: flex; justify-content: space-between; gap: var(--space-3); }
+.onboarding__head h2 { margin: 0; font-family: var(--font-heading); font-size: 1.1rem; color: var(--text); }
+.onboarding__head p { margin: 2px 0 0; }
+.onboarding__dismiss { background: none; border: 0; color: var(--text-muted); cursor: pointer; padding: var(--space-1); border-radius: var(--radius-nested, 8px); height: fit-content; }
+.onboarding__bar { height: 6px; border-radius: var(--radius-pill); background: var(--surface-muted); overflow: hidden; }
+.onboarding__bar span { display: block; height: 100%; background: var(--accent); transition: width var(--motion-base) ease; }
+.onboarding__list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.onboarding__list li { display: grid; grid-template-columns: 28px 1fr; align-items: start; gap: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-nested, 8px); }
+.onboarding__list li.is-next { background: var(--accent-soft); }
+.onboarding__list a { font-weight: 600; color: var(--accent-ink); text-decoration: none; }
+.onboarding__list a:hover { text-decoration: underline; }
+.onboarding__list small { display: block; color: var(--text-muted); }
+.onboarding__icon { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--border); color: var(--text-muted); }
+.onboarding__list li.is-done .onboarding__icon { background: var(--accent); border-color: var(--accent); color: #fff; }
+.onboarding__list li.is-done a { color: var(--text-muted); text-decoration: line-through; }
+
+/* ---- Keyboard hints ---------------------------------------------------------- */
+.shortcut-hint { font-size: 0.78rem; color: var(--text-muted); margin: 0 0 var(--space-3); }
+kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--surface-muted);
+  color: var(--text-soft);
+}
+tbody tr[role='button']:focus-visible { background: var(--accent-soft); }
+
+/* ---- Import card ------------------------------------------------------------- */
+.import-card {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-4); align-items: center;
+  background: var(--surface-muted);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-card, 12px);
+  padding: var(--space-4) var(--space-5);
+  margin-bottom: var(--space-5);
+}
+.import-card h2 { display: flex; align-items: center; gap: var(--space-2); font-size: 0.95rem; margin: 0 0 var(--space-1); color: var(--text); }
+.import-card p { margin: 0; }
+.import-card__controls { display: flex; gap: var(--space-3); align-items: end; }
+
+/* ---- Approval gate stays in view while reviewing long findings lists --------- */
+.approval-gate-card {
+  position: sticky;
+  bottom: var(--space-3);
+  z-index: 20;
+  box-shadow: var(--elev-2);
+}
+
+/* ---- Status pills (server waking up, shared demo) ----------------------------- */
+.status-pill {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: min(92vw, 560px);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-soft);
+  box-shadow: var(--elev-2);
+  font-size: 0.82rem;
+}
+.status-pill--top { top: var(--space-3); }
+.status-pill--bottom { bottom: var(--space-3); opacity: 0.92; }
+.status-pill__spin { animation: status-spin 1s linear infinite; }
+@keyframes status-spin { to { transform: rotate(360deg); } }
+
+/* ---- Small screens: tables scroll inside their own box ----------------------- */
+@media (max-width: 720px) {
+  .team-card, .onboarding { padding: var(--space-4); }
+  .page-container table { display: block; overflow-x: auto; }
+  .import-card__controls { width: 100%; }
+}

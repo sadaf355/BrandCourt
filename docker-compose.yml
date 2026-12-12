@@ -82,6 +82,24 @@ services:
     profiles: ["local-model"]
     ports: ["11434:11434"]
     volumes: ["ollama_data:/root/.ollama"]
+  # Optional: run the review worker as its own container (docker compose --profile split up).
+  # Set JOB_WORKER_ENABLED=false for the api service when you use it.
+  worker:
+    profiles: ["split"]
+    build: ./backend
+    environment:
+      SERVICE_ROLE: worker
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://brandcourt:${POSTGRES_PASSWORD:-local-demo-change-me}@db:5432/brandcourt}
+      SECRET_KEY: ${SECRET_KEY:-change-this-local-only-secret-before-deploy}
+      UPLOAD_DIR: /app/uploads
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      MODEL_MODE: ${MODEL_MODE:-deterministic}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+    volumes: ["brandcourt_uploads:/app/uploads"]
+    depends_on:
+      db: {condition: service_healthy}
+
 volumes:
   brandcourt_db:
   brandcourt_uploads:

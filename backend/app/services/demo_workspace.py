@@ -514,7 +514,7 @@ async def ensure_demo_workspace(
 
             # 6. Facts (including expired and expiring)
             facts = [
-                ("FACT-RESULTS", "GlowSerum hydration duration", "4", "weeks", None, "2026-12-31T23:59:59+00:00", "Fictional product substantiation file v1"),
+                ("FACT-RESULTS", "GlowSerum hydration duration", "4", "weeks", None, "2027-12-31T23:59:59+00:00", "Fictional product substantiation file v1"),
                 ("FACT-OFFER", "GlowSerum launch offer ends, save/savings, discount, bundle and gift set", "15", "percent", "2026-10-01T00:00:00+00:00", "2026-10-31T23:59:59+00:00", "Fictional campaign offer calendar"),
                 ("FACT-VOLUME", "GlowSerum bottle volume", "30", "ml", None, "2027-12-31T23:59:59+00:00", "Fictional approved product label"),
             ]
@@ -813,3 +813,16 @@ async def ensure_demo_workspace(
                 ],
                 "failures": failures,
             }
+
+
+async def run_demo_periodic_reset(interval_hours: float) -> None:
+    """Re-seed the shared demo workspace on a schedule so one visitor's edits never reach the next."""
+    while True:
+        await asyncio.sleep(interval_hours * 3600)
+        try:
+            await ensure_demo_workspace(sessions=SessionLocal, skip_creatives=True, reset_on_start=True)
+            logger.info("Shared demo workspace was reset on schedule.")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Scheduled demo reset failed: %s", exc, exc_info=True)

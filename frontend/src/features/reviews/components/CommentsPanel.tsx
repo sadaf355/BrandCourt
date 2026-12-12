@@ -1,13 +1,14 @@
 /**
  * CommentsPanel – B3 Requirement 3
  * Threaded comments per content item and per finding.
- * Short-polls every 10 s. Replies are supported; resolution is read-only until its API is available.
+ * Short-polls every 10 s. Replies, resolving and reopening are supported; @handle mentions notify teammates.
  */
 import { useState, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { MessageSquare, CheckCheck, Reply } from 'lucide-react'
 import { apiClient } from '../../../lib/api'
 import { useToast } from '../../../components/common/Toast'
+import { teamApi } from '../../../lib/teamApi'
 import type { Comment } from '../../../types/api'
 
 interface CommentsPanelProps {
@@ -170,6 +171,13 @@ function CommentBubble({
   comment: Comment
   onReply: (id: string, name: string) => void
 }) {
+  const qc = useQueryClient()
+  const { showToast } = useToast()
+  const toggleResolved = useMutation({
+    mutationFn: () => (comment.resolved ? teamApi.reopenComment(comment.id) : teamApi.resolveComment(comment.id)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['comments'] }),
+    onError: (err: Error) => showToast(err.message, 'error'),
+  })
   return (
     <article className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700
                         rounded-lg p-3 space-y-1">
@@ -194,9 +202,10 @@ function CommentBubble({
       <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap">
         {comment.body}
       </p>
+      <div className="flex items-center gap-3">
       {!comment.resolved && (
         <button
-          onClick={() => onReply(comment.id, comment.user_name)}
+          onClick={() => onReply(comment.id, comment.user_handle ?? comment.user_name)}
           className="text-xs text-gray-400 hover:text-purple-600 dark:hover:text-purple-400
                      flex items-center gap-1 transition-colors"
           aria-label={`Reply to ${comment.user_name}`}
@@ -205,6 +214,16 @@ function CommentBubble({
           Reply
         </button>
       )}
+        <button
+          type="button"
+          onClick={() => toggleResolved.mutate()}
+          disabled={toggleResolved.isPending}
+          className="text-xs text-gray-400 hover:text-green-700 dark:hover:text-green-400 transition-colors"
+          aria-label={comment.resolved ? 'Reopen comment' : 'Mark comment resolved'}
+        >
+          {comment.resolved ? 'Reopen' : 'Resolve'}
+        </button>
+      </div>
     </article>
   )
 }

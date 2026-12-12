@@ -2,7 +2,7 @@ import hashlib
 import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import case, select, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
@@ -10,6 +10,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from app.api.deps import DBSession, CurrentUser, write_audit
 from app.core.config import settings
 from app.models.entities import LoginRateLimit, RefreshToken, User, Workspace
+from app.api.demo_guard import forbid_in_demo
 from app.services.demo_workspace import is_demo_ready, set_demo_ready, get_demo_workspace_id
 from app.core.security import (
     create_access_token,
@@ -30,6 +31,9 @@ class LoginRequest(BaseModel):
     workspace_id: str | None = None
 class RefreshRequest(BaseModel):
     refresh_token: str = Field(min_length=32, max_length=256)
+
+
+CSRF_HEADER = 'x-brandcourt-csrf'
 class DemoLoginRequest(BaseModel):
     role: str = Field(default="admin")
 class CreateUser(BaseModel):
@@ -52,16 +56,53 @@ def _new_refresh_token(user: User) -> tuple[str, RefreshToken]:
     return token, record
 
 
+def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
+    """Browsers keep the refresh token in an HttpOnly cookie that page scripts cannot read."""
+    response.set_cookie(
+        key=settings.refresh_cookie_name,
+        value=refresh_token,
+        max_age=settings.refresh_token_days * 86400,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite=settings.refresh_cookie_samesite,
+        path=f"{settings.api_prefix}/auth",
+        domain=settings.refresh_cookie_domain,
+    )
+
+
+def _clear_refresh_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=settings.refresh_cookie_name,
+        path=f"{settings.api_prefix}/auth",
+        domain=settings.refresh_cookie_domain,
+        secure=settings.cookie_secure,
+        httponly=True,
+        samesite=settings.refresh_cookie_samesite,
+    )
+
+
+def _resolve_refresh_token(request: Request, body: RefreshRequest | None) -> tuple[str | None, bool]:
+    """Return (token, came_from_cookie). Cookie requests must carry the CSRF header."""
+    if body is not None and body.refresh_token:
+        return body.refresh_token, False
+    cookie_token = request.cookies.get(settings.refresh_cookie_name)
+    if cookie_token:
+        if request.headers.get(CSRF_HEADER) != '1':
+            raise HTTPException(403, 'Missing CSRF header.')
+        return cookie_token, True
+    return None, False
+
+
 def token_view(user: User, refresh_token: str):
     return {
         'access_token': create_access_token(user.id, user.workspace_id, user.role),
-        'refresh_token': refresh_token,
+        'refresh_token': refresh_token if settings.expose_refresh_token_in_body else None,
         'token_type':'bearer',
         'user': user_view(user),
     }
 
 @router.post('/auth/register-workspace', status_code=201)
-async def register_workspace(body: RegisterWorkspace, db: DBSession):
+async def register_workspace(body: RegisterWorkspace, response: Response, db: DBSession):
     email = body.email.lower().strip()
     workspace = Workspace(name=body.workspace_name.strip())
     db.add(workspace); await db.flush()
@@ -71,6 +112,7 @@ async def register_workspace(body: RegisterWorkspace, db: DBSession):
     refresh_token, refresh_record = _new_refresh_token(user)
     db.add(refresh_record)
     await db.commit(); await db.refresh(user)
+    _set_refresh_cookie(response, refresh_token)
     return token_view(user, refresh_token)
 
 def get_client_ip(request: Request) -> str:
@@ -83,7 +125,7 @@ def get_client_ip(request: Request) -> str:
 
 
 @router.post('/auth/login')
-async def login(body: LoginRequest, request: Request, db: DBSession):
+async def login(body: LoginRequest, request: Request, response: Response, db: DBSession):
     email = body.email.lower().strip()
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(minutes=settings.login_window_minutes)
@@ -155,6 +197,7 @@ async def login(body: LoginRequest, request: Request, db: DBSession):
     refresh_token, refresh_record = _new_refresh_token(user)
     db.add(refresh_record)
     await db.commit()
+    _set_refresh_cookie(response, refresh_token)
     return token_view(user, refresh_token)
 
 
@@ -184,6 +227,7 @@ async def demo_status(db: DBSession):
 @router.post('/auth/demo-login')
 async def demo_login(
     request: Request,
+    response: Response,
     db: DBSession,
     body: DemoLoginRequest | None = None,
 ):
@@ -297,13 +341,22 @@ async def demo_login(
     refresh_token, refresh_record = _new_refresh_token(user)
     db.add(refresh_record)
     await db.commit()
+    _set_refresh_cookie(response, refresh_token)
     return token_view(user, refresh_token)
 
 
 @router.post('/auth/refresh')
-async def refresh_access_token(body: RefreshRequest, db: DBSession):
+async def refresh_access_token(
+    request: Request,
+    response: Response,
+    db: DBSession,
+    body: RefreshRequest | None = None,
+):
     now = datetime.now(timezone.utc)
-    token_hash = hashlib.sha256(body.refresh_token.encode()).hexdigest()
+    raw_token, from_cookie = _resolve_refresh_token(request, body)
+    if not raw_token:
+        raise HTTPException(401, 'Refresh token is invalid, expired, or revoked.')
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
     current = await db.scalar(
         select(RefreshToken)
         .where(RefreshToken.token_hash == token_hash)
@@ -364,6 +417,7 @@ async def refresh_access_token(body: RefreshRequest, db: DBSession):
         {'previous_token_id': current.id, 'refresh_token_id': next_record.id},
     )
     await db.commit()
+    _set_refresh_cookie(response, next_token)
     return token_view(user, next_token)
 
 
@@ -400,9 +454,18 @@ async def _revoke_user_refresh_tokens(
 
 
 @router.post('/auth/logout')
-async def revoke_refresh_token(body: RefreshRequest, db: DBSession):
+async def revoke_refresh_token(
+    request: Request,
+    response: Response,
+    db: DBSession,
+    body: RefreshRequest | None = None,
+):
     now = datetime.now(timezone.utc)
-    token_hash = hashlib.sha256(body.refresh_token.encode()).hexdigest()
+    raw_token, _from_cookie = _resolve_refresh_token(request, body)
+    _clear_refresh_cookie(response)
+    if not raw_token:
+        return {'revoked': False}
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
     current = await db.scalar(
         select(RefreshToken).where(RefreshToken.token_hash == token_hash)
     )
@@ -443,6 +506,7 @@ async def list_users(user: CurrentUser, db: DBSession):
 @router.post('/users', status_code=201)
 async def create_user(body: CreateUser, user: CurrentUser, db: DBSession):
     if user.role != 'admin': raise HTTPException(403, 'Only a guideline owner (admin) can manage workspace members.')
+    await forbid_in_demo(db, user, 'Adding members')
     email = body.email.lower().strip()
     if await db.scalar(select(User.id).where(User.workspace_id == user.workspace_id, User.email == email)):
         raise HTTPException(409, 'This email already belongs to a member of this workspace.')
@@ -455,6 +519,7 @@ async def create_user(body: CreateUser, user: CurrentUser, db: DBSession):
 async def update_user_role(user_id: str, role: str, user: CurrentUser, db: DBSession):
     if user.role != 'admin': raise HTTPException(403, 'Only a guideline owner can change roles.')
     if role not in {'creator','reviewer','manager','admin'}: raise HTTPException(422, 'Unsupported role.')
+    await forbid_in_demo(db, user, 'Changing roles')
     member = await db.scalar(select(User).where(User.id == user_id, User.workspace_id == user.workspace_id))
     if not member: raise HTTPException(404, 'Member not found in this workspace.')
     if member.id == user.id and role != 'admin': raise HTTPException(400, 'You cannot remove your own guideline-owner access.')

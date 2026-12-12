@@ -80,7 +80,7 @@ def test_alembic_upgrade_on_clean_sqlite_database(tmp_path):
             connection.execute("UPDATE audit_events SET type='changed' WHERE id='a1'")
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             connection.execute("DELETE FROM audit_events WHERE id='a1'")
-        assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0008_schema_freeze"
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0009_team_api_webhooks"
 
     downgrade = _run_alembic(
         backend,
@@ -92,8 +92,12 @@ def test_alembic_upgrade_on_clean_sqlite_database(tmp_path):
     assert downgrade.returncode != 0
     assert "intentionally irreversible" in downgrade.stderr
     with sqlite3.connect(db_path) as connection:
+        # On SQLite, 0009 -> 0008 runs before 0008 -> 0007 raises intentionally irreversible.
         assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0008_schema_freeze"
         assert connection.execute("SELECT severity FROM rules WHERE id='r1'").fetchone()[0] == "major"
+    _run_alembic(backend, env, "upgrade", "head")
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0009_team_api_webhooks"
 
 
 def test_fresh_empty_sqlite_database_upgrades_to_head(tmp_path):
@@ -106,7 +110,7 @@ def test_fresh_empty_sqlite_database_upgrades_to_head(tmp_path):
     with sqlite3.connect(db_path) as connection:
         assert connection.execute(
             "SELECT version_num FROM alembic_version"
-        ).fetchone()[0] == "0008_schema_freeze"
+        ).fetchone()[0] == "0009_team_api_webhooks"
         revision_columns = {
             row[1]: row
             for row in connection.execute("PRAGMA table_info(content_revisions)")
@@ -199,7 +203,7 @@ def test_existing_stamps_0001_through_0007_upgrade_without_losing_data(tmp_path)
 
         _run_alembic(backend, env, "upgrade", "head")
         with sqlite3.connect(db_path) as connection:
-            assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0008_schema_freeze"
+            assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0009_team_api_webhooks"
             if revision == "0001_phase1":
                 assert connection.execute(
                     "SELECT value FROM app_metadata WHERE key = ?",
@@ -377,7 +381,7 @@ def test_alembic_upgrade_on_clean_postgresql_database():
                   AND NOT trigger_info.tgisinternal
                 """
             )
-            assert alembic_revision == "0008_schema_freeze"
+            assert alembic_revision == "0009_team_api_webhooks"
             assert vector_extension is True
             assert vector_type.startswith("vector"), vector_type
             assert fact_vector_type.startswith("vector"), fact_vector_type

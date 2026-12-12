@@ -41,6 +41,19 @@ def labels_for(result):
     return sorted(labels)
 
 
+GROUNDED_TYPES = {"fact", "approved_fact", "active_rule", "policy_pack", "brand_term_list"}
+STRICT_TYPES = {"fact", "approved_fact", "active_rule"}
+
+
+def _has_source(finding, types):
+    return any(
+        evidence.get("source_ref")
+        and evidence.get("type") in types
+        and str(evidence["source_ref"]).strip().lower() not in {"unknown", "n/a", "none"}
+        for evidence in finding.get("evidence", [])
+    )
+
+
 def source_metrics(result):
     findings = result.get("findings", [])
     errors = [
@@ -48,18 +61,14 @@ def source_metrics(result):
         for finding in findings
         if finding.get("verdict") in {"unsupported", "contradicted", "outdated"}
     ]
-    valid_source_errors = sum(
-        any(
-            evidence.get("source_ref")
-            and evidence.get("type") in {"fact", "approved_fact", "active_rule"}
-            and str(evidence["source_ref"]).strip().lower() not in {"unknown", "n/a", "none"}
-            for evidence in finding.get("evidence", [])
-        )
-        for finding in errors
-    )
+    # strict: a versioned approved fact or active rule. grounded: also the built-in policy
+    # pack and the workspace term list. Both are reported so neither number is hidden.
+    valid_source_errors = sum(_has_source(finding, STRICT_TYPES) for finding in errors)
+    grounded_errors = sum(_has_source(finding, GROUNDED_TYPES) for finding in errors)
     return {
         "error_findings": len(errors),
         "valid_source_error_findings": valid_source_errors,
+        "grounded_source_error_findings": grounded_errors,
         "needs_human_review_count": sum(
             finding.get("verdict") == "needs_human_review" for finding in findings
         ),
@@ -96,7 +105,8 @@ def worker_elapsed_ms(job):
 async def main(args):
     if args.variant not in VARIANTS:
         raise ValueError(f"Unknown evaluation variant: {args.variant}")
-    gold_bytes = GOLD.read_bytes()
+    gold_path = Path(args.gold) if getattr(args, "gold", None) else GOLD
+    gold_bytes = gold_path.read_bytes()
     gold = [json.loads(line) for line in gold_bytes.decode("utf-8").splitlines() if line.strip()]
     dataset_sha256 = hashlib.sha256(gold_bytes).hexdigest()
 
@@ -173,6 +183,7 @@ async def main(args):
                     else {
                         "error_findings": 0,
                         "valid_source_error_findings": 0,
+                        "grounded_source_error_findings": 0,
                         "needs_human_review_count": 0,
                         "findings": [],
                     }
@@ -215,6 +226,10 @@ if __name__ == "__main__":
         default=os.getenv("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text"),
     )
     parser.add_argument("--out")
+    parser.add_argument(
+        "--gold",
+        help="Alternative labelled JSONL, for example the held-out set in data/holdout/.",
+    )
     arguments = parser.parse_args()
     arguments.out = arguments.out or str(
         ROOT / "data" / "sample" / f"glowserum_{arguments.variant}_predictions.jsonl"

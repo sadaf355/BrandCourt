@@ -55,7 +55,7 @@ PAID_GIFTED_DECLARATION_POST_IDS = {"GC-021", "GC-022", "GC-023", "GC-024", "GC-
         (
             "GlowSerum guarantees permanent results.",
             None,
-            "unsupported",
+            "needs_human_review",
         ),
         (
             "Enjoy a gentle daily ritual with GlowSerum.",
@@ -127,6 +127,12 @@ def test_golden_claims_run_through_durable_worker(
         unsupported = next(f for f in findings if f["verdict"] == "unsupported")
         assert "not a finding that the claim is false" in unsupported["rationale"] or \
             "not a legal determination" in unsupported["rationale"]
+    elif expected_verdict == "needs_human_review":
+        assert any(
+            f["verdict"] == "needs_human_review"
+            and "sent to human review" in f["rationale"]
+            for f in findings
+        )
 
 
 def test_seed_glowserum_skip_creatives(
@@ -688,7 +694,7 @@ def test_ollama_embedding_failure_falls_back_and_requires_human_review(
 
     monkeypatch.setattr(
         "app.api.content.embedding_provider_for",
-        lambda *_args: UnavailableEmbeddingProvider(),
+        lambda *_args, **_kwargs: UnavailableEmbeddingProvider(),
     )
     monkeypatch.setattr(
         "app.api.content.configured_provider",

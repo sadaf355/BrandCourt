@@ -7,6 +7,7 @@ import { Upload, AlertTriangle, ArrowLeft } from 'lucide-react'
 import { Channel } from '../../../types/api'
 import { apiClient } from '../../../lib/api'
 import { useToast } from '../../../components/common/Toast'
+import { ImportDocumentCard } from './ImportDocumentCard'
 
 const reviewSchema = z.object({
   title: z.string().min(2, 'Title must be at least 2 characters').max(200, 'Title cannot exceed 200 characters'),
@@ -151,6 +152,7 @@ export function NewReviewPage() {
         </div>
       )}
 
+      <ImportDocumentCard />
       <form onSubmit={handleSubmit(onSubmit)}>
         <div
           style={{

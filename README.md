@@ -14,6 +14,48 @@
 
 </div>
 
+## Portfolio snapshot
+
+**BrandCourt checks a social or marketing post before it goes live.** It finds the risky claim, shows the exact rule or
+approved fact behind the flag (with version and validity dates), suggests a small fix, and sends only the risky items to a
+human reviewer and a manager. The manager's approval is blocked on the server while a blocking issue is open.
+
+| | |
+|---|---|
+| **Try it** | Live demo: *add your Vercel URL here*. Press Login, then Demo. No account needed. It is a shared, auto-resetting workspace with a fictional brand (GlowSerum) |
+| **My role** | Team of three (SIES GST, Mumbai). AI and backend lead: core API, database design, claim verification, retrieval, Guideline Health |
+| **Stack** | React 19 + TypeScript, FastAPI + async SQLAlchemy, PostgreSQL + pgvector, Alembic, Vercel, Render, Neon |
+| **Evidence** | Tests, CI, accessibility audit and an honest evaluation: [docs/EVALUATION.md](docs/EVALUATION.md). Known limits: [docs/ROUND_3_REPORT.md](docs/ROUND_3_REPORT.md) |
+
+```mermaid
+flowchart LR
+  U[Creator] --> W[React app on Vercel]
+  W -->|/api proxy, same-site cookies| A[FastAPI on Render]
+  A --> D[(Neon Postgres + pgvector)]
+  A --> Q[Job queue with leases]
+  Q --> L1[Layer 1 code rules]
+  Q --> L2[Layer 2 claim court<br/>facts compared in code first]
+  Q --> L3[Layer 3 tone, advisory]
+  L1 & L2 & L3 --> F[Findings with proof + small fix]
+  F --> R[Reviewer, then Manager approval gate]
+```
+
+### Design decisions worth reading
+
+1. **No source, no error flag.** An error-level finding must cite an approved fact, an active rule, a policy-pack code or a term
+   list. Anything else becomes *Needs human review*, never a silent pass (`backend/app/services/source_guard.py`).
+2. **Numbers and dates are compared in code first,** so "28 days" equals "4 weeks" and "7 days" contradicts "4 weeks" without
+   asking a model. A model, when enabled, must quote the stored fact and the server verifies the quote is real.
+3. **A failed step is never an empty pass.** It is reported on the job and shown as Needs human review.
+4. **A job queue that survives restarts on free hosting:** database leases, heartbeats and retries.
+5. **Humans decide.** Overrides need a written reason, Critical India-pack findings need a manager, and approval locks the revision.
+6. **Honest evaluation.** The 52-post sample was used to tune rules, so it is a regression check only. Held-out measurement
+   protocol: [docs/HOLDOUT_EVALUATION.md](docs/HOLDOUT_EVALUATION.md).
+
+> Deployment for this repo is a zero-cost layout (Vercel + Render free + Neon free): [docs/FREE_DEPLOY.md](docs/FREE_DEPLOY.md).
+> It sleeps when idle, so the first visit can take about a minute (the app says so).
+
+
 ---
 
 ## Executive Overview
@@ -178,7 +220,7 @@ source .venv/bin/activate
 # On Windows PowerShell:
 .venv\Scripts\Activate.ps1
 
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 cp .env.example .env
 
 # Apply database migrations
@@ -304,13 +346,13 @@ npm run test:e2e
 # Backend Unit & Integration Tests (182 passed, 6 skipped — measured 2026-11-13)
 cd backend
 # Install dependencies first (required before pytest):
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 pytest -v
 ```
 
 > **Note on frontend tests:** `npm test -- --run` is correct for Vitest 5.x (the `test.poolOptions` deprecation warning from `npm test` without `--run` is cosmetic and does not affect results).
 >
-> **Note on backend tests:** `pip install -r requirements.txt` must be run from the `backend/` directory before running `pytest`. Of the 6 skipped tests (measured 2026-11-13): 5 are in `tests/test_image_intelligence.py` and require an installed Tesseract executable; 1 is in `tests/test_migrations_clean.py` and requires `TEST_POSTGRES_URL` to be configured. None are failures.
+> **Note on backend tests:** `pip install -r requirements-dev.txt` (runtime plus test tools) must be run from the `backend/` directory before running `pytest`. Of the 6 skipped tests (measured 2026-11-13): 5 are in `tests/test_image_intelligence.py` and require an installed Tesseract executable; 1 is in `tests/test_migrations_clean.py` and requires `TEST_POSTGRES_URL` to be configured. None are failures.
 
 ---
 
@@ -345,20 +387,29 @@ Test a proposed copy edit before resubmitting. The engine runs a full analysis o
 
 ## Production Deployment
 
+Full guide: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Operations and backups: [docs/OPERATIONS.md](docs/OPERATIONS.md).
+
+| Blueprint | Use it for |
+|---|---|
+| [render.yaml](render.yaml) | Production, always-on: separate API and review-worker services, migrations as a pre-deploy step (paid Render plans) |
+| [render.free.yaml](render.free.yaml) | Free tier: one service, worker inside the API process, sleeps when idle |
+| [render.staging.yaml](render.staging.yaml) | Staging on the `staging` branch with its own database and bucket |
+
 ### 1. Frontend on Vercel
 1. Link your GitHub repository in [Vercel](https://vercel.com).
-2. Set Root Directory to `./frontend` (or project root with the included `vercel.json`).
+2. Set Root Directory to `./frontend` (or project root with the included `vercel.json`, which also sets the security headers and Content-Security-Policy).
 3. Set Environment Variables:
    - `VITE_API_BASE_URL`: `https://brandcourt-api.onrender.com/api`
    - `VITE_USE_MOCK`: `false`
    - `VITE_DEMO_LOGIN_ENABLED`: `true`
 
 ### 2. Backend on Render / AWS / Railway
-1. Use the provided [render.yaml](render.yaml) or [Dockerfile](Dockerfile).
+1. Use [render.yaml](render.yaml) (or [render.free.yaml](render.free.yaml)) or the [Dockerfile](Dockerfile). One image runs four roles through `SERVICE_ROLE`: `api`, `worker`, `migrate`, `expiry`.
 2. Set `DATABASE_URL` to your managed PostgreSQL instance (e.g., Neon direct endpoint).
 3. Set `CORS_ORIGINS` to `https://brandcourt.vercel.app` (strictly without trailing slash).
 4. Set `STORAGE_BACKEND=s3` and configure your S3 / Cloudflare R2 bucket credentials.
-5. The container entrypoint automatically executes `alembic upgrade head` before booting Uvicorn with `--proxy-headers` and `--forwarded-allow-ips="*"`.
+5. Production sets `RUN_MIGRATIONS_ON_START=false` and runs `alembic upgrade head` as a pre-deploy step. With the default (`true`) the entrypoint migrates on start, then boots Uvicorn with `--proxy-headers`.
+6. The refresh token is an HttpOnly cookie. Because the web app and API are on different sites, production uses `REFRESH_COOKIE_SAMESITE=none` (already in the blueprints). See the DEPLOYMENT guide for the same-site proxy option that also works in Safari and Brave.
 
 ### Demo Workspace & Reset Behavior
 1. The shared GlowSerum demo workspace (`is_demo: true`) is provisioned on startup with pre-seeded brand guidelines, active rules, clinical facts, and five demo review drafts.
@@ -379,7 +430,7 @@ Follow these steps to deploy and verify BrandCourt in production:
    - `DATABASE_URL=postgresql+asyncpg://<user>:<password>@<neon-host>/<db>?ssl=require` (Neon direct non-pooled endpoint)
    - `CORS_ORIGINS=https://brandcourt.vercel.app`
    - `STORAGE_BACKEND=s3` along with `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`
-   - `JOB_WORKER_ENABLED=true`
+   - `JOB_WORKER_ENABLED=true` (free layout) or `false` with a separate worker service (production layout)
    - `MODEL_MODE=deterministic`
    - `DEMO_LOGIN_ENABLED=true`
    - `DEMO_RESET_ON_START=true` (for the first deploy only)
@@ -415,9 +466,19 @@ Follow these steps to deploy and verify BrandCourt in production:
 | [docs/DEMO_AND_USER_SESSIONS.md](docs/DEMO_AND_USER_SESSIONS.md) | Walkthrough script for live demonstrations and testing sessions. |
 | [docs/ROUND_3_REPORT.md](docs/ROUND_3_REPORT.md) | Round 3 implementation report, evidence, and validation results. |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Product roadmap: near-, medium-, and long-term feature plans. |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Production and staging deployment, cookies, headers, environment variables. |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Backups, restore drill, migrations, monitoring and runbooks. |
+| [docs/HOLDOUT_EVALUATION.md](docs/HOLDOUT_EVALUATION.md) | How to build and score a held-out test set, model paths and OCR checks. |
+| [docs/FREE_DEPLOY.md](docs/FREE_DEPLOY.md) | Step-by-step zero-cost deployment (Neon, Render free, Vercel) and what to check afterwards. |
+| [docs/CASE_STUDY.md](docs/CASE_STUDY.md) | One-page case study for a portfolio. |
+| [docs/RESUME_AND_INTERVIEW.md](docs/RESUME_AND_INTERVIEW.md) | Resume bullets and interview preparation. |
+| [docs/ANTIGRAVITY_PROMPTS.md](docs/ANTIGRAVITY_PROMPTS.md) | Ordered prompts for an AI coding agent to run, fix and deploy this repo. |
+| [docs/PHASE_0_1_2_CHANGES.md](docs/PHASE_0_1_2_CHANGES.md) | What changed in the hardening pass and what is still unverified. |
+| [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) | Check API, API keys, signed webhooks and the other endpoints added for teams. |
+| [docs/PHASE_3_4_CHANGES.md](docs/PHASE_3_4_CHANGES.md) | What changed in phases 3 and 4 and what was not done. |
 
 ---
 
 ## License
 
-No separate `LICENSE` file is included in this repository.
+Released under the MIT License. See [LICENSE](LICENSE). Security reports: [SECURITY.md](SECURITY.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -11,8 +11,11 @@ def extract_c2pa_metadata(path: Path) -> dict:
     """Read embedded C2PA manifest data without fetching trust anchors or other network data."""
     try:
         import c2pa
-    except ImportError:
-        return {"status": "needs_human_review", "reason": "The c2pa-python SDK is not installed."}
+    except Exception as exc:
+        return {
+            "status": "unavailable",
+            "reason": f"C2PA library could not be loaded ({type(exc).__name__}).",
+        }
     try:
         with c2pa.Reader(str(path)) as reader:
             manifest = json.loads(reader.detailed_json())
@@ -502,7 +505,7 @@ def analyze_image(
         )
 
     c2pa = extract_c2pa_metadata(c2pa_path or path)
-    if c2pa["status"] == "needs_human_review":
+    if c2pa["status"] in {"unavailable", "needs_human_review"}:
         findings.append(
             {
                 "code": "c2pa_unavailable",

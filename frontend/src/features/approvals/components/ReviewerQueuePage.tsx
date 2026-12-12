@@ -5,6 +5,7 @@
  */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useListHotkeys } from '../../../lib/hotkeys'
 import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, MessageSquare, ChevronDown, ChevronUp, RefreshCw } from 'lucide-react'
 import { apiClient } from '../../../lib/api'
@@ -40,6 +41,8 @@ export function ReviewerQueuePage() {
       }),
     refetchInterval: 30000,
   })
+
+  useListHotkeys('[data-testid="reviewer-queue-page"] tbody tr[role="button"]', () => { void refetch() })
 
   const items = data?.items ?? []
   const total = data?.total ?? 0
@@ -82,6 +85,7 @@ export function ReviewerQueuePage() {
 
   return (
     <div className="page-container" data-testid="reviewer-queue-page">
+      <p className="shortcut-hint" aria-hidden="true"><kbd>J</kbd> / <kbd>K</kbd> move · <kbd>Enter</kbd> open · <kbd>R</kbd> refresh</p>
       <div className="page-header--row">
         <div>
           <h1 className="page-header__title">Reviewer Queue</h1>

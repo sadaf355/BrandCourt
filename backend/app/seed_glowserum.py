@@ -88,7 +88,7 @@ async def seed(
             await ensure_rule_examples(db, rule_row)
 
         facts = [
-            ("FACT-RESULTS", "GlowSerum hydration duration", "4", "weeks", None, "2026-12-31T23:59:59+00:00", "Fictional product substantiation file v1"),
+            ("FACT-RESULTS", "GlowSerum hydration duration", "4", "weeks", None, "2027-12-31T23:59:59+00:00", "Fictional product substantiation file v1"),
             ("FACT-OFFER", "GlowSerum launch offer ends, save/savings, discount, bundle and gift set", "15", "percent", "2026-10-01T00:00:00+00:00", "2026-10-31T23:59:59+00:00", "Fictional campaign offer calendar"),
             ("FACT-VOLUME", "GlowSerum bottle volume", "30", "ml", None, "2027-12-31T23:59:59+00:00", "Fictional approved product label"),
         ]

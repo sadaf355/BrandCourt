@@ -1,10 +1,12 @@
 /**
  * MemberManagementPage – B3 Requirement 8
- * Workspace member directory with supported role management.
+ * Workspace member directory with role management, invitations and deactivation.
  */
+import { useState, type FormEvent } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Shield } from 'lucide-react'
+import { Copy, MailPlus, Shield } from 'lucide-react'
 import { apiClient } from '../../../lib/api'
+import { teamApi } from '../../../lib/teamApi'
 import { EmptyState, ErrorState } from '../../../components/common/FeedbackStates'
 import { useToast } from '../../../components/common/Toast'
 import type { Role } from '../../../types/api'
@@ -24,6 +26,60 @@ export function MemberManagementPage({ currentUserId, currentUserRole }: {
   const { showToast } = useToast()
 
   const isAdmin = currentUserRole === 'admin'
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteRole, setInviteRole] = useState<Role>('creator')
+
+  const { data: invitations = [] } = useQuery({
+    queryKey: ['invitations'],
+    queryFn: () => teamApi.listInvitations(),
+    enabled: isAdmin,
+  })
+
+  const inviteMutation = useMutation({
+    mutationFn: () => teamApi.invite(inviteEmail.trim(), inviteRole),
+    onSuccess: (invite) => {
+      qc.invalidateQueries({ queryKey: ['invitations'] })
+      setInviteEmail('')
+      showToast(
+        invite.invite_url ? 'Invitation created. Copy the link below and share it.' : `Invitation sent to ${invite.email}.`,
+        'success',
+      )
+    },
+    onError: (err: Error) => showToast(err.message, 'error'),
+  })
+
+  const revokeMutation = useMutation({
+    mutationFn: (id: string) => teamApi.revokeInvitation(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['invitations'] })
+      showToast('Invitation revoked.', 'success')
+    },
+    onError: (err: Error) => showToast(err.message, 'error'),
+  })
+
+  const activeMutation = useMutation({
+    mutationFn: ({ id, active }: { id: string; active: boolean }) =>
+      active ? teamApi.reactivateMember(id) : teamApi.deactivateMember(id),
+    onSuccess: (m) => {
+      qc.invalidateQueries({ queryKey: ['members'] })
+      showToast(`${m.full_name} is now ${m.is_active ? 'active' : 'deactivated'}.`, 'success')
+    },
+    onError: (err: Error) => showToast(err.message, 'error'),
+  })
+
+  function sendInvite(event: FormEvent) {
+    event.preventDefault()
+    if (inviteEmail.trim()) inviteMutation.mutate()
+  }
+
+  async function copyLink(url: string) {
+    try {
+      await navigator.clipboard.writeText(url)
+      showToast('Invitation link copied.', 'success')
+    } catch {
+      showToast('Could not copy automatically. Select the link and copy it.', 'error')
+    }
+  }
 
   const { data: members = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['members'],
@@ -63,6 +119,45 @@ export function MemberManagementPage({ currentUserId, currentUserRole }: {
         </p>
       </div>
 
+      {isAdmin && (
+        <section className="team-card" aria-labelledby="invite-heading">
+          <h2 id="invite-heading" className="team-card__title"><MailPlus size={16} aria-hidden="true" /> Invite a teammate</h2>
+          <form onSubmit={sendInvite} className="invite-form">
+            <label className="field-label">Work email
+              <input type="email" required value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="teammate@company.com" autoComplete="off" />
+            </label>
+            <label className="field-label">Role
+              <select value={inviteRole} onChange={(e) => setInviteRole(e.target.value as Role)}>
+                <option value="creator">Creator</option>
+                <option value="reviewer">Reviewer</option>
+                <option value="manager">Manager</option>
+                <option value="admin">Admin</option>
+              </select>
+            </label>
+            <button className="primary-button" disabled={inviteMutation.isPending || !inviteEmail.trim()}>
+              {inviteMutation.isPending ? 'Sending…' : 'Send invitation'}
+            </button>
+          </form>
+          {invitations.filter((i) => i.status === 'pending').length > 0 && (
+            <ul className="invite-list" aria-label="Pending invitations">
+              {invitations.filter((i) => i.status === 'pending').map((invite) => (
+                <li key={invite.id}>
+                  <span><strong>{invite.email}</strong> · {invite.role} · expires {new Date(invite.expires_at).toLocaleDateString()}</span>
+                  <span className="invite-list__actions">
+                    {invite.invite_url && (
+                      <button type="button" className="member-action" onClick={() => copyLink(invite.invite_url as string)}>
+                        <Copy size={13} aria-hidden="true" /> Copy link
+                      </button>
+                    )}
+                    <button type="button" className="member-action" onClick={() => revokeMutation.mutate(invite.id)} disabled={revokeMutation.isPending}>Revoke</button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
       {members.length === 0 ? (
         <EmptyState title="No members yet" message="No workspace members have been added yet." />
       ) : (
@@ -74,6 +169,7 @@ export function MemberManagementPage({ currentUserId, currentUserRole }: {
                 <th className="px-4 py-3 font-medium text-gray-600 dark:text-gray-400">Email</th>
                 <th className="px-4 py-3 font-medium text-gray-600 dark:text-gray-400">Role</th>
                 <th className="px-4 py-3 font-medium text-gray-600 dark:text-gray-400">Status</th>
+                {isAdmin && <th className="px-4 py-3 font-medium text-gray-600 dark:text-gray-400"><span className="sr-only">Actions</span></th>}
               </tr>
             </thead>
             <tbody>
@@ -124,6 +220,21 @@ export function MemberManagementPage({ currentUserId, currentUserRole }: {
                       <span className="text-xs text-gray-400">Deactivated</span>
                     )}
                   </td>
+                  {isAdmin && (
+                    <td className="px-4 py-3 text-right">
+                      {m.id !== currentUserId && (
+                        <button
+                          type="button"
+                          className="member-action"
+                          disabled={activeMutation.isPending}
+                          onClick={() => activeMutation.mutate({ id: m.id, active: !m.is_active })}
+                          aria-label={`${m.is_active ? 'Deactivate' : 'Reactivate'} ${m.full_name}`}
+                        >
+                          {m.is_active ? 'Deactivate' : 'Reactivate'}
+                        </button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

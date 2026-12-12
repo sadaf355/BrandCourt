@@ -31,36 +31,41 @@ import { PrecedentLedgerPage } from './features/intelligence/components/Preceden
 import { FixVerificationView } from './features/intelligence/components/FixVerificationView'
 import { ModelSettingsPage } from './features/intelligence/components/ModelSettingsPage'
 import { WorkflowPage } from './pages/WorkflowPage'
+import { AcceptInvitePage, ForgotPasswordPage, ResetPasswordPage } from './pages/PublicAuthPages'
+import { PrivacyPage, TermsPage } from './pages/LegalPages'
+import { ApiAccessPage } from './features/settings/components/ApiAccessPage'
+import { BackendWakeNotice, DemoBanner } from './components/common/StatusBanners'
 
 import { User } from './types/api'
-import { apiClient, getToken, setToken } from './lib/api'
+import { apiClient, getToken, setToken, hasSessionHint, restoreSession, serverSignOut } from './lib/api'
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [workspaceName, setWorkspaceName] = useState('Brand Workspace')
-  const [checking, setChecking] = useState(Boolean(getToken()))
+  const [checking, setChecking] = useState(Boolean(getToken()) || hasSessionHint())
   const navigate = useNavigate()
 
   useEffect(() => {
     let alive = true
-    const token = getToken()
-    if (!token) {
-      setChecking(false)
-      return
-    }
 
-    apiClient
-      .getMe()
-      .then((data) => {
+    const boot = async () => {
+      // After a reload the in-memory token is gone; the HttpOnly refresh cookie restores it.
+      const restored = await restoreSession()
+      if (!restored) {
+        if (alive) setChecking(false)
+        return
+      }
+      try {
+        const data = await apiClient.getMe()
         if (alive) setUser(data)
-      })
-      .catch(() => {
+      } catch {
         setToken(null)
         if (alive) setUser(null)
-      })
-      .finally(() => {
+      } finally {
         if (alive) setChecking(false)
-      })
+      }
+    }
+    void boot()
 
     return () => {
       alive = false
@@ -82,6 +87,7 @@ export default function App() {
   }, [user])
 
   const handleSignOut = () => {
+    void serverSignOut()
     setToken(null)
     setUser(null)
     navigate('/')
@@ -102,6 +108,7 @@ export default function App() {
       <div className="app-loading" style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.75rem' }}>
         <ShieldCheck size={26} color="var(--accent, #6366f1)" />
         <span>Preparing your workspace…</span>
+        <BackendWakeNotice />
       </div>
     )
   }
@@ -109,12 +116,19 @@ export default function App() {
   return (
     <ThemeProvider>
       <ToastProvider>
+        <BackendWakeNotice />
+        {user && <DemoBanner email={user.email} />}
         <ErrorBoundary>
           {!user ? (
             <Routes>
               <Route path="/" element={<LandingPage />} />
               <Route path="/login" element={<AuthPage onSignedIn={setUser} initialMode="login" />} />
               <Route path="/signup" element={<AuthPage onSignedIn={setUser} initialMode="register" />} />
+              <Route path="/accept-invite" element={<AcceptInvitePage onSignedIn={setUser} />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
+              <Route path="/privacy" element={<PrivacyPage />} />
+              <Route path="/terms" element={<TermsPage />} />
               <Route path="/app/*" element={<Navigate to="/login" replace />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
@@ -139,6 +153,9 @@ export default function App() {
                 <Route path="/app/intelligence/precedents" element={<PrecedentLedgerPage />} />
                 <Route path="/app/intelligence/fix-verify" element={<FixVerificationView />} />
                 <Route path="/app/settings/models" element={<ModelSettingsPage />} />
+                <Route path="/app/settings/api" element={<ApiAccessPage currentUserRole={user.role} />} />
+                <Route path="/privacy" element={<PrivacyPage />} />
+                <Route path="/terms" element={<TermsPage />} />
                 <Route path="/app/audit" element={<AuditTrailPage currentUserRole={user.role} />} />
                 <Route
                   path="/app/settings/profile"

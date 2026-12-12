@@ -39,8 +39,8 @@ def _run_stored_tesseract_ocr(storage, storage_key: str) -> str:
             return pytesseract.image_to_string(image.convert('RGB'), timeout=15).strip()
 
 
-def comment_view(c, user_name='Team member'):
-    return {'id':c.id,'content_id':c.content_id,'finding_id':c.finding_id,'user_id':c.user_id,'user_name':user_name,'body':c.body,'created_at':c.created_at.isoformat()}
+def comment_view(c, user_name='Team member', handle=None):
+    return {'id':c.id,'content_id':c.content_id,'finding_id':c.finding_id,'user_id':c.user_id,'user_name':user_name,'user_handle':handle,'body':c.body,'resolved':bool(c.resolved),'created_at':c.created_at.isoformat()}
 
 async def get_item(content_id, user, db):
     item=await db.scalar(select(ContentItem).where(ContentItem.id==content_id, ContentItem.workspace_id==user.workspace_id))
@@ -84,7 +84,7 @@ async def list_comments(content_id: str, user: CurrentUser, db: DBSession):
     result=[]
     for row in rows:
         actor=await db.get(User,row.user_id)
-        result.append(comment_view(row, actor.full_name if actor else 'Former member'))
+        result.append(comment_view(row, actor.full_name if actor else 'Former member', actor.email.split('@')[0] if actor else None))
     return result
 
 @router.post('/content/{content_id}/comments', status_code=201)
@@ -93,9 +93,12 @@ async def add_comment(content_id: str, body: CommentInput, user: CurrentUser, db
     if body.finding_id and not await db.scalar(select(ClaimFinding.id).where(ClaimFinding.id==body.finding_id,ClaimFinding.content_id==content_id,ClaimFinding.workspace_id==user.workspace_id)):
         raise HTTPException(404,'Finding not found in this workspace item.')
     row=ReviewComment(workspace_id=user.workspace_id,content_id=content_id,finding_id=body.finding_id,user_id=user.id,body=body.body.strip())
-    db.add(row); await write_audit(db,user,'review.comment_added',{'content_id':content_id,'finding_id':body.finding_id})
+    db.add(row); await db.flush()
+    from app.api.team import notify_mentions
+    await notify_mentions(db,user,body.body,content_id=content_id,comment_id=row.id)
+    await write_audit(db,user,'review.comment_added',{'content_id':content_id,'finding_id':body.finding_id})
     await db.commit(); await db.refresh(row)
-    return comment_view(row,user.full_name)
+    return comment_view(row,user.full_name,user.email.split('@')[0])
 
 @router.post('/findings/{finding_id}/decision', status_code=201)
 async def decide_finding(finding_id: str, body: DecisionInput, background_tasks: BackgroundTasks, user: CurrentUser, db: DBSession):

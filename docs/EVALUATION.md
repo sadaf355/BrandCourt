@@ -230,3 +230,12 @@ CTA while no new Critical finding is introduced. Capture `changed_claims`,
 `call_to_action_preserved`, `embedding_similarity`, `intent_preserved`,
 `new_blocking_findings`, and `safe_to_suggest` from the real API response. Do not infer an
 accepted result from the phrase-level unit smoke test alone.
+
+## Update: source measures and held-out protocol
+
+Since the Round 3 report the evaluation reports two source measures. `share_error_findings_with_valid_source`
+counts error findings that cite a versioned approved fact or active rule. `share_error_findings_grounded` also
+counts the built-in policy pack and the workspace term list. The claim pipeline now sends any error verdict with
+no cited source to human review (`backend/app/services/source_guard.py`). The 12 of 19 figure from the Round 3
+report predates this and has not been re-measured. Re-run the evaluation and replace it with measured numbers.
+Accuracy on unseen posts is measured with the protocol in `docs/HOLDOUT_EVALUATION.md`.

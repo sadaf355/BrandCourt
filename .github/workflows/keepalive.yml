@@ -1,0 +1,17 @@
+name: Keep free API awake
+# Only useful on the free Render layout (render.free.yaml). Set the repository variable
+# API_HEALTH_URL, for example https://your-api.onrender.com/api/health. Delete this file on paid hosting.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping health endpoint
+        env:
+          API_HEALTH_URL: ${{ vars.API_HEALTH_URL }}
+        run: |
+          if [ -z "$API_HEALTH_URL" ]; then echo "API_HEALTH_URL not set; nothing to do"; exit 0; fi
+          curl --fail --silent --show-error --max-time 60 "$API_HEALTH_URL" || echo "Ping failed (service may be starting)"

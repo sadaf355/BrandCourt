@@ -215,6 +215,8 @@ export type Comment = {
   parent_id?: string
   user_id: string
   user_name: string
+  /** Email prefix used for @mentions. */
+  user_handle?: string | null
   user_role: Role
   body: string
   resolved: boolean

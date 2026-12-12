@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -16,6 +17,9 @@ from sqlalchemy import select
 
 from app.db.session import SessionLocal
 from app.models.entities import Fact, Notification, User, Workspace
+from app.services.email import fact_expiry_digest, send_email
+
+logger = logging.getLogger("brandcourt.expiry")
 
 
 async def process_fact_expiry(
@@ -30,6 +34,7 @@ async def process_fact_expiry(
     notify_before = current + timedelta(days=notify_within_days)
     expired_count = 0
     notification_count = 0
+    digests: dict[str, dict] = {}
     async with sessions() as db:
         workspace_ids = (await db.scalars(select(Workspace.id))).all()
         active_facts = []
@@ -90,6 +95,8 @@ async def process_fact_expiry(
                 )).all()
                 users_by_workspace[fact.workspace_id] = recipients
             for recipient in recipients:
+                digest = digests.setdefault(recipient.email, {"workspace": fact.workspace_id, "lines": []})
+                digest["lines"].append((title, body))
                 db.add(
                     Notification(
                         workspace_id=fact.workspace_id,
@@ -106,7 +113,19 @@ async def process_fact_expiry(
                 )
                 notification_count += 1
             notified_facts.add(notification_key)
+        workspace_names = {
+            row.id: row.name
+            for row in (await db.scalars(select(Workspace).where(Workspace.id.in_(list({d["workspace"] for d in digests.values()}))))).all()
+        } if digests else {}
         await db.commit()
+    for address, digest in digests.items():
+        try:
+            subject, text, html_body = fact_expiry_digest(
+                workspace_names.get(digest["workspace"], "your workspace"), digest["lines"]
+            )
+            await send_email(address, subject, text, html_body)
+        except Exception:  # noqa: BLE001 - email must never fail the expiry job
+            logger.warning("expiry.email_failed")
     return {
         "facts_expired": expired_count,
         "notifications_created": notification_count,

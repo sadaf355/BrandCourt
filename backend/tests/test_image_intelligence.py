@@ -18,6 +18,13 @@ from app.services.ocr import extract_text
 from app.models.entities import ContentRevision, ReviewJob
 
 
+def _require_c2pa():
+    try:
+        import c2pa  # noqa: F401
+    except Exception as exc:
+        pytest.skip(f"c2pa native library cannot be loaded: {type(exc).__name__}: {exc}")
+
+
 def _configure_real_tesseract():
     import pytesseract
 
@@ -74,6 +81,7 @@ def test_ciede2000_same_color_and_distance():
 
 
 def test_ocr_no_text_is_an_explicit_human_review(monkeypatch, tmp_path):
+    _require_c2pa()
     image_path = tmp_path / "blank.png"
     Image.new("RGB", (40, 40), "white").save(image_path)
     monkeypatch.setattr(
@@ -641,6 +649,7 @@ def test_worker_withholds_low_confidence_ocr_and_creates_region_review_finding(
 
 
 def test_c2pa_reader_returns_extracted_manifest(monkeypatch, tmp_path):
+    _require_c2pa()
     import c2pa
 
     class Reader:
@@ -666,9 +675,51 @@ def test_c2pa_reader_returns_extracted_manifest(monkeypatch, tmp_path):
 
 
 def test_c2pa_sdk_reports_manifest_absence_without_failing(tmp_path):
+    _require_c2pa()
     image_path = tmp_path / "no-c2pa-manifest.png"
     Image.new("RGB", (8, 8), "white").save(image_path)
     assert extract_c2pa_metadata(image_path) == {"status": "no_manifest"}
+
+
+def test_c2pa_load_failure_reports_unavailable_and_needs_human_review(monkeypatch, tmp_path):
+    import builtins
+    import sys
+
+    image_path = tmp_path / "creative.png"
+    Image.new("RGB", (40, 40), "white").save(image_path)
+
+    real_import = builtins.__import__
+
+    def failing_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "c2pa" or name.startswith("c2pa."):
+            raise OSError("[WinError 4551] An Application Control policy has blocked c2pa_c.dll")
+        return real_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.delitem(sys.modules, "c2pa", raising=False)
+    monkeypatch.setattr(builtins, "__import__", failing_import)
+
+    c2pa_result = extract_c2pa_metadata(image_path)
+    assert c2pa_result["status"] == "unavailable"
+    assert "OSError" in c2pa_result["reason"]
+
+    monkeypatch.setattr(
+        "app.services.ocr.extract_text",
+        lambda *_args, **_kwargs: {
+            "status": "completed",
+            "text": "Hydrate daily",
+            "claim_text": "Hydrate daily",
+            "boxes": [],
+            "uncertain_words": [],
+            "message": "OCR completed.",
+        },
+    )
+    analysis = analyze_image(image_path, palette=["#FFFFFF"])
+    assert analysis["c2pa"]["status"] == "unavailable"
+    assert analysis["overall_status"] == "needs_human_review"
+    assert any(
+        finding["code"] == "c2pa_unavailable" and finding["status"] == "needs_human_review"
+        for finding in analysis["findings"]
+    )
 
 
 @pytest.mark.parametrize(

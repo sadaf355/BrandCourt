@@ -19,6 +19,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   PanelLeft,
+  KeyRound,
 } from 'lucide-react'
 import { User, Role } from '../../types/api'
 import { api, setToken } from '../../lib/api'
@@ -107,6 +108,8 @@ export function AppShell({ user, workspaceName = 'Brand Workspace', onSignOut, o
     { label: 'Fix Sandbox', icon: Sparkles, to: '/app/intelligence/fix-verify', roles: ['creator', 'reviewer', 'manager', 'admin'] },
     { label: 'Insights & Reports', icon: LayoutDashboard, to: '/app/insights', roles: ['manager', 'admin'] },
     { label: 'Model Settings', icon: Cpu, to: '/app/settings/models', roles: ['admin'] },
+    { label: 'Team', icon: Users, to: '/app/settings/members', roles: ['admin'] },
+    { label: 'API & Data', icon: KeyRound, to: '/app/settings/api', roles: ['admin'] },
     { label: 'Audit Trail', icon: Layers, to: '/app/audit', roles: ['reviewer', 'manager', 'admin'] },
   ]
 

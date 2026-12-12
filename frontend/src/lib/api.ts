@@ -29,40 +29,126 @@ import {
 import { mockService } from './mockService'
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api').replace(/\/$/, '')
-export const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true' || false
+export function getApiBase(): string {
+  return API_BASE
+}
+
+// Mock data is a development aid only: it can never be switched on in a production build.
+export const USE_MOCK = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true'
+
+// The access token lives in memory only. The long-lived refresh token is an HttpOnly cookie that
+// page scripts cannot read, so an XSS bug cannot steal a session. localStorage is used for the
+// access token only in development builds (it keeps the Playwright suite and hot reload simple).
+const PERSIST_TOKEN_IN_STORAGE = import.meta.env.DEV
+const TOKEN_KEY = 'brandcourt-token'
+const SESSION_HINT_KEY = 'brandcourt-session'
+let memoryToken: string | null = null
 
 export function getToken(): string | null {
+  if (memoryToken) return memoryToken
+  if (!PERSIST_TOKEN_IN_STORAGE) return null
   try {
-    return localStorage.getItem('brandcourt-token')
+    return localStorage.getItem(TOKEN_KEY)
   } catch {
     return null
   }
 }
 
+// A non-secret flag that says "this browser probably has a refresh cookie", so anonymous
+// visitors do not trigger a pointless refresh call on every page load.
+export function hasSessionHint(): boolean {
+  try {
+    return localStorage.getItem(SESSION_HINT_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 export function setToken(token: string | null): void {
+  memoryToken = token
   try {
     if (token) {
-      localStorage.setItem('brandcourt-token', token)
+      localStorage.setItem(SESSION_HINT_KEY, '1')
+      if (PERSIST_TOKEN_IN_STORAGE) localStorage.setItem(TOKEN_KEY, token)
     } else {
-      localStorage.removeItem('brandcourt-token')
+      localStorage.removeItem(SESSION_HINT_KEY)
+      localStorage.removeItem(TOKEN_KEY)
     }
   } catch {
     // Storage might be disabled
   }
 }
 
-export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const headers = new Headers(options.headers)
-  const token = getToken()
-  if (token) headers.set('Authorization', `Bearer ${token}`)
-  if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json')
-  }
+let refreshInFlight: Promise<boolean> | null = null
 
-  const response = await fetch(`${API_BASE}${path.startsWith('/') ? path : `/${path}`}`, {
-    ...options,
-    headers,
-  })
+/** Exchange the HttpOnly refresh cookie for a new access token. Calls are shared while in flight. */
+export function refreshAccessToken(): Promise<boolean> {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'X-BrandCourt-CSRF': '1' },
+        })
+        if (!res.ok) return false
+        const data = await res.json().catch(() => null)
+        if (data && typeof data.access_token === 'string') {
+          setToken(data.access_token)
+          return true
+        }
+        return false
+      } catch {
+        return false
+      }
+    })().finally(() => {
+      refreshInFlight = null
+    })
+  }
+  return refreshInFlight
+}
+
+/** Try to restore a session after a reload. Resolves true when an access token is available. */
+export async function restoreSession(): Promise<boolean> {
+  if (getToken()) return true
+  if (!hasSessionHint()) return false
+  return refreshAccessToken()
+}
+
+/** Revoke the refresh token server-side and clear the cookie. Never throws. */
+export async function serverSignOut(): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-BrandCourt-CSRF': '1' },
+    })
+  } catch {
+    // Signing out locally is enough if the network call fails
+  }
+}
+
+async function fetchWithAuth(path: string, options: RequestInit = {}): Promise<Response> {
+  const url = `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`
+  const send = () => {
+    const headers = new Headers(options.headers)
+    const token = getToken()
+    if (token) headers.set('Authorization', `Bearer ${token}`)
+    if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json')
+    }
+    return fetch(url, { ...options, headers, credentials: 'include' })
+  }
+  let response = await send()
+  const isAuthRoute = path.startsWith('/auth/')
+  if (response.status === 401 && !isAuthRoute && hasSessionHint() && (await refreshAccessToken())) {
+    response = await send()
+  }
+  return response
+}
+
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetchWithAuth(path, options)
 
   if (response.status === 401) {
     setToken(null)
@@ -550,9 +636,7 @@ export const apiClient = {
   },
   async downloadReportPdf(contentId: string): Promise<Blob> {
     if (USE_MOCK) return mockService.downloadReportPdf(contentId)
-    const res = await fetch(`${API_BASE}/content/${contentId}/report?format=pdf`, {
-      headers: { Authorization: `Bearer ${getToken() || ''}` },
-    })
+    const res = await fetchWithAuth(`/content/${contentId}/report?format=pdf`)
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: 'Failed to download PDF' }))
       throw new Error(err.detail || 'Download failed')

@@ -11,13 +11,14 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Query
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 from sqlalchemy import select, desc, update
+from app.services.source_guard import enforce_source_required
 from app.api.deps import DBSession, CurrentUser, write_audit
 from app.core.config import settings
 from app.core.job_queue import enqueue_review_job
 from app.core.rate_limit import enforce_analyze_rate_limit
 from app.core.storage import get_storage
 from app.models.entities import ContentItem, ContentRevision, ClaimFinding, Fact, Rule, Precedent, ReviewJob, User, BrandAsset, Embedding, AICall, CheckCache, RuleExample, Workspace, normalize_severity
-from app.services.claim_policy import _normalized_number_comparison, _claim_builtin_policy, compare_claim_to_fact, fact_outside_validity_window, is_risky_claim
+from app.services.claim_policy import _normalized_number_comparison, _claim_builtin_policy, compare_claim_to_fact, fact_outside_validity_window, is_risky_claim, POLICY_PACK_VERSION
 from app.services.text_intelligence import mask_sensitive, mask_sensitive_with_map, MaskingFailure, detect_language, layer1_checks, advisory_tone
 from app.services.semantic_retrieval import (
     embedding,
@@ -488,6 +489,10 @@ async def _perform_analysis(db, user, item, revision, job=None):
             model_mode,
             settings.ollama_base_url,
             settings.ollama_embedding_model,
+            provider=settings.embedding_provider,
+            api_base_url=settings.embedding_api_base_url,
+            api_key=settings.embedding_api_key,
+            api_model=settings.embedding_api_model,
         )
         embedding_inputs=[]; embedding_mask_count=0
         for source in [*claims[:100], *[(f.statement+' '+str(f.value)+' '+(f.unit or '')).strip() for f in facts]]:
@@ -515,7 +520,7 @@ async def _perform_analysis(db, user, item, revision, job=None):
                     db.add(Embedding(workspace_id=user.workspace_id,entity_type='fact',entity_id=fact.id,model=model_key,vector_json=vector))
         else:
             message='Local embedding service is unavailable; deterministic retrieval is continuing, but semantic matching needs human review.'
-            finding=ClaimFinding(workspace_id=user.workspace_id,content_id=item.id,revision_id=revision.id,claim_text='[semantic retrieval status]',verdict='needs_human_review',rationale=message,evidence=[{'type':'model_service','code':'LOCAL-EMBEDDING-UNAVAILABLE','text':embedded.get('reason',message),'source_ref':'Local Ollama embedding service'}],severity='major',analysis_method='model_service_fallback')
+            finding=ClaimFinding(workspace_id=user.workspace_id,content_id=item.id,revision_id=revision.id,claim_text='[semantic retrieval status]',verdict='needs_human_review',rationale=message,evidence=[{'type':'model_service','code':'LOCAL-EMBEDDING-UNAVAILABLE','text':embedded.get('reason',message),'source_ref':('Local Ollama embedding service' if embedding_provider.name=='ollama' else f'Embedding service ({embedding_provider.name})')}],severity='major',analysis_method='model_service_fallback')
             db.add(finding); await db.flush(); outputs.append(finding_view(finding))
     # Persist deterministic hashing vectors for fallback retrieval and reproducible auditability.
     for entity_type, entities in [('fact', facts), ('rule', rules)]:
@@ -824,12 +829,12 @@ async def _perform_analysis(db, user, item, revision, job=None):
             if isinstance(banned,str): banned=re.split(r'[,;\n]',banned)
             for term in banned if isinstance(banned,list) else []:
                 if isinstance(term,str) and term.strip() and term.strip().lower() in claim.lower():
-                    evidence.append({'type':'brand_term_list','id':asset.id,'code':'BRAND-BANNED-TERM','title':asset.name,'text':f'Banned term matched: {term.strip()}','source_ref':'Workspace brand term list'})
+                    evidence.append({'type':'brand_term_list','id':asset.id,'code':'BRAND-BANNED-TERM','title':asset.name,'text':f'Banned term matched: {term.strip()}','source_ref':'Workspace brand term list','version':asset.updated_at.isoformat() if asset.updated_at else None})
                     verdict='unsupported'; severity='critical'; rationale=f"The claim contains a term marked as banned in the workspace term list ({asset.name}). Human review is required."
         policy=_claim_builtin_policy(claim) if india_pack_enabled else None
         if policy:
             verdict, severity, code, rationale = policy
-            evidence.append({'type':'policy_pack','code':code,'title':'India starter guidance','text':rationale,'source_ref':'BrandCourt starter policy pack (advisory; not legal advice)'})
+            evidence.append({'type':'policy_pack','code':code,'title':'India starter guidance','text':rationale,'source_ref':'BrandCourt starter policy pack (advisory; not legal advice)','version':POLICY_PACK_VERSION})
         # Approved precedents are attached automatically only when the same rule/channel
         # applies and semantic similarity meets the shared 0.85 threshold. They never
         # alter the verdict or silence a critical finding.
@@ -857,6 +862,7 @@ async def _perform_analysis(db, user, item, revision, job=None):
             and not any(e.get('type') in {'active_rule', 'brand_term_list', 'policy_pack'} for e in evidence)
         ):
             continue
+        verdict,rationale,_source_downgraded=enforce_source_required(verdict,rationale,evidence)
         claim_span=claim_records[idx] if idx < len(claim_records) else {}
         finding=ClaimFinding(
             workspace_id=user.workspace_id,content_id=item.id,revision_id=revision.id,

@@ -188,6 +188,9 @@ def _claim_builtin_policy(claim: str):
     return None
 
 
+POLICY_PACK_VERSION = "india-starter-1"
+
+
 def is_approval_blocker(
     verdict: str,
     severity: str,

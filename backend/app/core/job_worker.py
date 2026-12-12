@@ -297,6 +297,14 @@ async def worker_loop() -> None:
                 raise
             except Exception:
                 logger.exception("Periodic fact expiry failed; continuing review job polling.")
+            try:
+                from app.services.webhooks import run_webhook_cycle
+
+                await run_webhook_cycle()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Webhook cycle failed; continuing review job polling.")
             if not await process_next_job(worker_id=worker_id):
                 await asyncio.sleep(settings.job_poll_seconds)
         except asyncio.CancelledError:
