@@ -15,7 +15,7 @@ aiosqlite>=0.20.0,<1.0
 python-multipart>=0.0.20,<1.0
 pypdf>=5.1.0,<7.0
 python-docx>=1.1.2,<2.0
-email-validator>=2.2.0,<3.0
+email-validator>=2.4.0,<3.0
 # Used at runtime by the optional model, reranker, hosted-embedding and email (Resend) clients.
 httpx>=0.28.1,<1.0
 
