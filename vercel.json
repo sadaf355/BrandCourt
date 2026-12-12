@@ -6,7 +6,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://brandcourt-api.onrender.com/api/:path*"
+      "destination": "https://brandcourt.onrender.com/api/:path*"
     },
     {
       "source": "/(.*)",
