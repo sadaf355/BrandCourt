@@ -1,5 +1,5 @@
 # Development and CI dependencies. Production images install requirements.txt only.
 -r requirements.txt
 pytest>=8.3.4,<9.0
-pip-audit>=2.7.3,<3.0
+pip-audit>=2.10.1,<3.0
 pip-tools>=7.4.1,<8.0
