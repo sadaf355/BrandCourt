@@ -1,80 +1,67 @@
-# Deployment guide
+# Deployment Guide (Neon + Render Free + Vercel)
 
-BrandCourt is three pieces: a static web app (Vercel), an API plus an optional separate review worker
-(one Docker image, Render or any container host), and PostgreSQL with pgvector (Neon) plus S3-compatible
-storage (Cloudflare R2 or S3).
+BrandCourt runs on a zero-cost stack: **Vercel** (React frontend + `/api` proxy), **Render free** (FastAPI API + in-process worker), and **Neon free** (PostgreSQL 16 + pgvector).
 
-## Layouts
+> Free-tier services sleep after ~15 minutes of inactivity. The first request after idle takes ~45–60s; the UI displays a waking-up notice while `/api/health` warms up.
 
-| Layout | Blueprint | Notes |
-|---|---|---|
-| Production | `render.yaml` | API and worker are separate services. Paid plans. Migrations run as a pre-deploy command |
-| Free | `render.free.yaml` | One service, worker in the API process, sleeps when idle. Optional `.github/workflows/keepalive.yml` |
-| Staging | `render.staging.yaml` | Deploys the `staging` branch. Give it its own Neon database and bucket |
+## 1. Database (Neon)
 
-Check Render pricing before syncing the production or staging blueprints: web "starter" and background
-workers are paid services.
+1. Create a Neon project (PostgreSQL 16).
+2. Copy the **direct (non-pooled)** connection string (`postgresql://user:pass@ep-...neon.tech/neondb?sslmode=require`).
+3. The backend normalizes `postgresql://` to `postgresql+asyncpg://` and maps `sslmode` for `asyncpg`. The first Alembic migration enables `pgvector`.
 
-## One image, four roles
+## 2. Backend (Render Free)
 
-`backend/docker-entrypoint.sh` chooses the process from `SERVICE_ROLE`:
+Create a Web Service from this repository (mirrors [render.yaml](../render.yaml)):
+- **Name**: `brandcourt`
+- **Root Directory**: `backend`
+- **Runtime**: Docker (`backend/Dockerfile`)
+- **Health Check Path**: `/api/health`
 
-| Role | Runs |
+Set secrets and environment variables in Render:
+
+| Variable | Value / Notes |
 |---|---|
-| `api` (default) | Uvicorn. Runs `alembic upgrade head` first unless `RUN_MIGRATIONS_ON_START=false` |
-| `worker` | The review queue worker and the daily fact-expiry job (`python -m app.worker_main`) |
-| `migrate` | `alembic upgrade head`, then exits |
-| `expiry` | The fact-expiry job on its own |
-
-When you run a separate worker, set `JOB_WORKER_ENABLED=false` on the API so jobs are not run twice.
-Running two workers is safe: jobs are claimed with database leases.
-
-## Environment variables
-
-See `backend/.env.example`. The ones that matter most in production:
-
-| Variable | Production value |
-|---|---|
-| `APP_ENV` | `production` (the app refuses weak secrets, non-Postgres DBs, local storage, localhost origins) |
-| `SECRET_KEY`, `DATABASE_URL`, `CORS_ORIGINS`, `S3_*` | Your values |
-| `RUN_MIGRATIONS_ON_START` | `false` (the blueprint uses `preDeployCommand`) |
-| `REFRESH_COOKIE_SAMESITE` | `none` while web and API are on different sites |
+| `DATABASE_URL` | Direct Neon connection string |
+| `SECRET_KEY` | Random 32+ char secret |
+| `CORS_ORIGINS` | Your Vercel URL (no trailing slash), e.g. `https://brandcourt.vercel.app` |
+| `APP_PUBLIC_URL` | Same Vercel URL |
+| `APP_ENV` | `production` |
+| `RUN_MIGRATIONS_ON_START` | `true` |
+| `JOB_WORKER_ENABLED` | `true` (runs review worker in-process) |
+| `STORAGE_BACKEND` | `local` |
+| `ALLOW_LOCAL_STORAGE_IN_PRODUCTION` | `true` (required on ephemeral free disk) |
+| `DEMO_LOGIN_ENABLED` | `true` |
+| `DEMO_RESET_ON_START` | `true` |
+| `DEMO_RESET_INTERVAL_HOURS` | `12` |
+| `MODEL_MODE` | `deterministic` (no GPU/Ollama on free tier) |
+| `REFRESH_COOKIE_SAMESITE` | `lax` |
 | `EXPOSE_REFRESH_TOKEN_IN_BODY` | `false` |
-| `LOG_FORMAT` | `json` |
-| `IP_WRITE_LIMIT_PER_MINUTE`, `IP_AUTH_LIMIT_PER_MINUTE` | `120`, `30` |
-| `SENTRY_DSN` | Your DSN (optional) |
-| `EMAIL_PROVIDER` | `resend` or `smtp` for real email; `console` only logs |
-| `ENABLE_API_DOCS` | `false` |
+| `EMAIL_PROVIDER` | `console` (Team page provides copy-invite links) |
 
-## Sign-in cookies
+## 3. Frontend (Vercel) & Cookie Proxy
 
-The web app keeps the access token in memory. The refresh token is an HttpOnly cookie scoped to
-`/api/auth`. Cookie-based refresh and logout require the `X-BrandCourt-CSRF: 1` header, which forces a
-CORS preflight that only your allowed origins pass.
+1. Import the repo in Vercel (`vercel.json` sets `installCommand`, `buildCommand`, `outputDirectory`).
+2. Set `VITE_API_BASE_URL=/api` and `VITE_USE_MOCK=false`.
+3. `vercel.json` rewrites `/api/:path*` to `https://brandcourt.onrender.com/api/:path*`.
 
-When the web app (`*.vercel.app`) and the API (`*.onrender.com`) are different sites, the cookie must be
-`SameSite=None; Secure`. Safari, Brave and some Chrome settings block such third-party cookies, and a person
-using them will be asked to sign in again after the 15-minute access token expires. The robust fix is to make
-the API same-site with the web app:
+**Why proxy `/api`?** Refresh tokens are stored in `HttpOnly`, `SameSite=Lax` cookies (`bc_refresh`), while access tokens stay in memory only. Proxying `/api` through Vercel keeps the frontend and API on the same origin so cookies work reliably across browsers (including Safari and Brave).
 
-1. Put the API on a subdomain of your own domain (for example `app.example.com` and `api.example.com`),
-   or proxy `/api` through Vercel with a rewrite in `vercel.json`:
-   `{ "source": "/api/:path*", "destination": "https://YOUR-API.onrender.com/api/:path*" }`
-   and set `VITE_API_BASE_URL=/api`.
-2. Set `REFRESH_COOKIE_SAMESITE=lax`.
-3. If you proxy through Vercel, update `connect-src` in the CSP (`'self'` already covers it).
+## 4. Verification & Monitoring
 
-## Content-Security-Policy
+Run the smoke test against your deployed URL:
+```bash
+cd backend
+python -m scripts.smoke_test https://your-site.vercel.app/api
+```
+All checks should report `PASS`. To prevent cold starts, configure an uptime pinger (e.g. UptimeRobot) on `https://your-site.vercel.app/api/health` every 5 minutes.
 
-`vercel.json` sets a strict CSP (scripts from `self` only). `connect-src` allows `https://*.onrender.com`.
-If your API is on another host, change that value. The theme bootstrap script is the external file
-`frontend/public/theme-init.js` so no inline script is needed.
+## Troubleshooting
 
-## First deploy checklist
-
-1. Create the Neon database (direct, non-pooled URL for migrations) and the R2 or S3 bucket.
-2. Sync the Render blueprint, fill in the `sync: false` secrets.
-3. Set `DEMO_RESET_ON_START=true` for the first deploy only, then back to `false`.
-4. Deploy Vercel with `VITE_API_BASE_URL`.
-5. Check `GET /api/health` and `GET /api/health/ready` (database and queue depth), then sign in with Demo.
-6. Run the Playwright suite against the deployed URLs before announcing it.
+| Symptom | Likely Cause & Fix |
+|---|---|
+| `/api/*` returns 404 on Vercel | `vercel.json` rewrite destination does not match your Render URL. |
+| Signed out after 15 minutes | Cookie not sent; ensure `VITE_API_BASE_URL=/api` and `REFRESH_COOKIE_SAMESITE=lax`. |
+| API fails boot with storage error | Set `ALLOW_LOCAL_STORAGE_IN_PRODUCTION=true` when `STORAGE_BACKEND=local`. |
+| API fails boot with CORS error | Ensure `CORS_ORIGINS` has no trailing slash and uses `https://`. |
+| `pgvector` migration error | Use Neon's **direct** (non-pooled) connection string. |

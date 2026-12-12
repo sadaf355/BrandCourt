@@ -1,36 +1,30 @@
-# BrandCourt architecture
+# System Architecture
 
-BrandCourt is a multi-workspace application for governing brand knowledge, checking campaign content against approved evidence, and recording human review decisions.
+BrandCourt is a pre-publication brand compliance and approval gateway built with **React 19 + TypeScript** (frontend), **FastAPI + async SQLAlchemy** (backend), and **PostgreSQL 16 + pgvector** (SQLite locally/in tests).
 
-## Runtime components
+```mermaid
+flowchart LR
+  U[Creator] --> W[React App on Vercel]
+  W -->|/api proxy, SameSite cookies| A[FastAPI on Render]
+  A --> D[(Neon Postgres + pgvector)]
+  A --> Q[Lease-Locked Job Queue]
+  Q --> L1[Layer 1: Deterministic Rules]
+  Q --> L2[Layer 2: Claim Court\nCode-First Fact & Unit Checks]
+  Q --> L3[Layer 3: Advisory Tone]
+  L1 & L2 & L3 --> G[Source Guard: No Source, No Error Flag]
+  G --> F[Findings with Evidence & Fix]
+  F --> R[Reviewer & Manager Approval Gate]
+```
 
-- **Web client:** React 19, TypeScript, Vite, React Router and a custom CSS design system.
-- **API:** FastAPI, Pydantic Settings and SQLAlchemy's asynchronous ORM.
-- **Database:** PostgreSQL (including Neon) for deployment; SQLite is supported for local development and tests. Alembic owns schema migrations. PostgreSQL deployments use pgvector for vector columns.
-- **Object storage:** local filesystem for development or S3-compatible storage for durable deployments.
-- **Background processing:** an optional asyncio review-job worker runs in the API process when `JOB_WORKER_ENABLED=true`. Database leases coordinate job claims.
-- **Analysis:** deterministic checks are the baseline. Retrieval uses local hashing/trigram vectors by default; Ollama embeddings and NLI are optional. Model output is schema-validated and evidence quotes are checked against stored facts.
-- **Image text:** Tesseract OCR is optional and requires the system executable.
+## Three-Layer Verification Pipeline
 
-## Request and review flow
+1. **Layer 1 (Deterministic Rules)**: Regex, keyword, and threshold checks against confirmed brand rules and starter India policy-pack patterns (`IN-1`..`IN-6`).
+2. **Layer 2 (Claim Court)**: Numbers, units, and dates are compared in code first (`backend/app/services/claim_policy.py`), so `28 days` matches `4 weeks` and `7 days` contradicts `4 weeks` without calling an LLM. When model-assisted mode is enabled, the model must quote the stored fact and the server verifies the quote exists.
+3. **Layer 3 (Advisory Tone)**: Non-blocking style/tone suggestions (`severity=advisory`).
 
-1. The browser authenticates against the API and sends a bearer token with workspace-scoped requests.
-2. The API checks role permissions and workspace ownership before reading or changing data.
-3. Guideline and approved-fact records provide the governed evidence used by Claim Court.
-4. Content revisions are analyzed with deterministic checks first. Optional retrieval/model steps can add context but must not silently replace deterministic findings.
-5. Findings retain evidence and method metadata. Uncertain or unavailable model results remain subject to human review.
-6. Review decisions, approvals and changes are recorded in the audit trail. Approved revisions are snapshotted and locked until an authorized reopen action.
+## Core Governance & Security Guarantees
 
-## Deployment topology
-
-The supported production topology is a Vercel-hosted static frontend and a persistent FastAPI container connected to Neon PostgreSQL and private S3-compatible object storage. The API container applies Alembic migrations before Uvicorn starts. Set exact frontend origins in `CORS_ORIGINS`; do not use wildcard origins with credentialed requests.
-
-For local development, `docker compose up --build` starts PostgreSQL, the API, the web container, and a fact-expiry scheduler. The API's review worker is enabled by default in Compose. In production, run one Uvicorn process per API container when the in-process worker is enabled; scale with additional containers and database-backed job leases.
-
-## Security boundaries
-
-- Every workspace-owned record is queried within its workspace context.
-- Role checks are enforced by API dependencies, not only by frontend visibility.
-- Uploaded files use validated storage keys; production files belong in private object storage.
-- Secrets are read from environment variables and must not be committed or exposed as `VITE_*` values.
-- Claim Court findings are decision-support signals, not legal advice or a guarantee of factual truth.
+- **No Source, No Error Flag** (`backend/app/services/source_guard.py`): Any error-level verdict (`unsupported`, `contradicted`, `outdated`) without a cited approved fact, active rule, policy-pack code, or term list is downgraded to `needs_human_review` (still blocks approval, never a silent pass).
+- **Durable Job Queue**: Background review jobs use database leases, heartbeats, and retries so restarts do not lose work.
+- **RBAC & Approval Gate**: Creators draft and submit; Reviewers inspect evidence, resolve, or override non-India-pack findings; Managers/Admins approve and lock revisions (server returns `409` if any blocking finding is unresolved).
+- **Session & Demo Safety**: Refresh tokens live in `HttpOnly` cookies with `X-BrandCourt-CSRF` header checks; access tokens stay in memory in production builds. Shared demo workspaces block destructive admin/external actions (`backend/app/api/demo_guard.py`).
