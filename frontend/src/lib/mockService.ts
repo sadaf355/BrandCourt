@@ -27,6 +27,7 @@ import {
   PrecedentItem,
   ModelSettings,
 } from '../types/api'
+import { isApprovalBlocker } from './findingBlockers'
 
 // Deterministic in-memory storage for mock mode before A1 API merge
 let mockUser: User = {
@@ -652,13 +653,7 @@ export const mockService = {
     const item = mockContentItems.find((x) => x.id === contentId)
     if (!item) throw new Error('Content not found')
     const findings = mockFindings[contentId] || []
-    const blockers = findings.filter(
-      (f) =>
-        f.state !== 'accepted' &&
-        f.state !== 'overridden' &&
-        f.state !== 'resolved' &&
-        (f.severity === 'critical' || f.verdict === 'contradicted' || f.verdict === 'outdated' || f.verdict === 'unsupported')
-    )
+    const blockers = findings.filter(isApprovalBlocker)
     if (blockers.length > 0) {
       throw new Error(`Cannot approve: ${blockers.length} unresolved blocking findings exist.`)
     }

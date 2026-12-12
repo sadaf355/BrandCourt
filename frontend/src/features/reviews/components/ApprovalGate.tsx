@@ -1,6 +1,7 @@
 import React from 'react'
 import { ShieldCheck, ShieldAlert, Lock, CheckCircle2 } from 'lucide-react'
 import { ClaimFinding } from '../../../types/api'
+import { isApprovalBlocker } from '../../../lib/findingBlockers'
 
 interface ApprovalGateProps {
   findings: ClaimFinding[]
@@ -19,17 +20,8 @@ export function ApprovalGate({
 }: ApprovalGateProps) {
   const isManagerOrAdmin = userRole === 'manager' || userRole === 'admin'
 
-  // Blocker findings: unresolved critical, or contradicted / outdated / unsupported findings
-  const blockers = findings.filter(
-    (f) =>
-      f.state !== 'accepted' &&
-      f.state !== 'overridden' &&
-      f.state !== 'resolved' &&
-      (f.severity === 'critical' ||
-        f.verdict === 'contradicted' ||
-        f.verdict === 'outdated' ||
-        f.verdict === 'unsupported')
-  )
+  // Blocker findings: match server claim_policy.is_approval_blocker + decision_clears_approval_block
+  const blockers = findings.filter(isApprovalBlocker)
 
   const isBlocked = blockers.length > 0
 
@@ -95,8 +87,8 @@ export function ApprovalGate({
             </h4>
             <p style={{ fontSize: '0.825rem', color: 'var(--color-text-secondary, #cbd5e1)', margin: 0 }}>
               {isBlocked
-                ? `${blockers.length} unresolved finding(s) prevent approval. Rules require explicit accept, override, or edit.`
-                : 'All claim findings and starter rule checks are cleared or accepted. Manager sign-off permitted.'}
+                ? `${blockers.length} unresolved finding(s) prevent approval. Resolve or use an authorised override before sign-off.`
+                : 'All claim findings and starter rule checks are cleared or resolved. Manager sign-off permitted.'}
             </p>
           </div>
         </div>

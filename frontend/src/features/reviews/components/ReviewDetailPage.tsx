@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { ContentItem, ReviewJob, User } from '../../../types/api'
 import { apiClient } from '../../../lib/api'
+import { isApprovalBlocker } from '../../../lib/findingBlockers'
 import { useToast } from '../../../components/common/Toast'
 import { StatusBadge } from '../../../components/common/StatusBadge'
 import { FindingCard } from '../../findings/components/FindingCard'
@@ -260,13 +261,7 @@ export function ReviewDetailPage({ user }: { user: User }) {
   const selectedFinding = findings.find((f) => f.id === selectedFindingId) || findings[0]
 
   // Blocker findings count
-  const blockerFindings = findings.filter(
-    (f) =>
-      f.state !== 'accepted' &&
-      f.state !== 'overridden' &&
-      f.state !== 'resolved' &&
-      (f.severity === 'critical' || f.verdict === 'contradicted' || f.verdict === 'outdated' || f.verdict === 'unsupported')
-  )
+  const blockerFindings = findings.filter(isApprovalBlocker)
 
   return (
     <div className="review-detail-view" style={{ padding: '1rem 1.5rem', maxWidth: '1600px', margin: '0 auto' }}>
@@ -362,24 +357,20 @@ export function ReviewDetailPage({ user }: { user: User }) {
             <button
               type="button"
               onClick={handleSubmitForReview}
-              disabled={submittingWorkflow || blockerFindings.length > 0}
-              title={
-                blockerFindings.length > 0
-                  ? `Cannot submit: ${blockerFindings.length} blocking finding(s) require action.`
-                  : 'Submit for reviewer review'
-              }
+              disabled={submittingWorkflow}
+              title="Submit for reviewer review"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '0.35rem',
                 padding: '0.45rem 1rem',
                 borderRadius: '6px',
-                backgroundColor: blockerFindings.length > 0 ? '#475569' : '#2563eb',
+                backgroundColor: '#2563eb',
                 color: '#ffffff',
                 fontSize: '0.8rem',
                 fontWeight: 600,
                 border: 'none',
-                cursor: submittingWorkflow || blockerFindings.length > 0 ? 'not-allowed' : 'pointer',
+                cursor: submittingWorkflow ? 'not-allowed' : 'pointer',
                 opacity: submittingWorkflow ? 0.6 : 1,
               }}
             >

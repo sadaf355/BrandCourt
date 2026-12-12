@@ -9,6 +9,7 @@ import { useParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle, XCircle, RotateCcw, Lock, AlertTriangle, Info } from 'lucide-react'
 import { apiClient } from '../../../lib/api'
+import { isApprovalBlocker } from '../../../lib/findingBlockers'
 import { StatusBadge } from '../../../components/common/StatusBadge'
 import { SeverityBadge } from '../../../components/common/SeverityBadge'
 import { ConfirmDialog } from '../../../components/common/ConfirmDialog'
@@ -92,15 +93,7 @@ export function ApprovalManagerScreen() {
   }
 
   const findings = content.findings ?? []
-  const blockers = findings.filter(
-    (f) =>
-      f.state !== 'overridden' &&
-      f.state !== 'resolved' &&
-      (f.severity === 'critical' ||
-        f.verdict === 'contradicted' ||
-        f.verdict === 'outdated' ||
-        f.verdict === 'unsupported')
-  )
+  const blockers = findings.filter(isApprovalBlocker)
   const hasBlockers = blockers.length > 0
   const isApproved = content.status === 'approved'
   const isRejected = content.status === 'rejected'
