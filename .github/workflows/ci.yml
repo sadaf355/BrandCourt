@@ -24,7 +24,7 @@ jobs:
     env:
       TEST_POSTGRES_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -46,7 +46,7 @@ jobs:
       VITE_USE_MOCK: 'false'
       VITE_API_BASE_URL: http://127.0.0.1:8000/api
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
@@ -65,7 +65,7 @@ jobs:
     name: docker image builds
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build API image (validates Dockerfile and entrypoint)
         run: docker build -t brandcourt-api ./backend
       - name: Entrypoint rejects unknown roles
@@ -77,7 +77,7 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
